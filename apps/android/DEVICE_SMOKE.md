@@ -108,6 +108,24 @@ Still manual (needs consent/special access): screen record (MediaProjection tap)
 while photo holds camera, dnd/ringer set (notification policy), brightness (WRITE_SETTINGS),
 intent view/share (FileProvider open in another app).
 
+### Batch 2: location / speech / notification (2026-11-21, same device)
+
+`pm grant` + `settings put secure location_mode 3` stood in for the runtime prompts.
+Verified: location status (permission + provider table), last (real cached fixes from gps
+and network after grant), track 4s window (one GPS fix, satellite table present, EMUI
+answers 0 satellites for GnssStatus — structure correct); speech tts_status (Huawei
+offline voices), tts_speak sync (`outcome: completed`, audible); notification status
+(`listener_enabled: false` + guidance) and list (top-level `permission_required`).
+system_control brightness/dnd writes now answer **top-level** `permission_required` with
+the settings-page notification — this fixed a real batch-1 bug where `DeviceJson.finish`
+nested an inner error object under `ok:true`, hiding it from the caller's error handling.
+
+Not exercisable on this device: stt_recognize (EMUI without GMS ships no system
+recognizer; `stt_status` honestly answers `available: false`), notification list with the
+listener enabled (manual toggle in Settings > Notification access). Manifest now carries
+`<queries>` for RECOGNIZE_SPEECH and TTS_SERVICE — without it those enumerations return
+empty on API 30+ devices.
+
 ## Agents → 详情页（会话历史）
 
 一级页点任意 agent 进入二级页，页面只读，数据来自 `{filesDir}/acowork/agents/{instanceId}/memory/private.sqlite`

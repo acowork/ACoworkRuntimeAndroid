@@ -239,6 +239,9 @@ object DeviceBridge {
                 "android_sensor" -> SensorHandler.handle(appContext, workDir, args, agent)
                 "android_system_control" -> SystemControlHandler.handle(appContext, workDir, args, agent)
                 "android_intent" -> IntentHandler.handle(appContext, workDir, args, agent)
+                "android_location" -> LocationHandler.handle(appContext, workDir, args, agent)
+                "android_speech" -> SpeechHandler.handle(appContext, workDir, args, agent)
+                "android_notification" -> NotificationHandler.handle(appContext, workDir, args, agent)
                 else -> DeviceJson.err("invalid_argument", "unknown device tool $tool")
             }
         } catch (t: DeviceBusyException) {

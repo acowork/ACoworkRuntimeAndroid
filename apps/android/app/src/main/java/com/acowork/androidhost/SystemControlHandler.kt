@@ -117,7 +117,7 @@ object SystemControlHandler {
         val write = args.optString("ringer")
         if (write.isNotBlank()) {
             if (Build.VERSION.SDK_INT >= 23 && !policyAccess(context)) {
-                return DevicePermissions.required(context, Manifest.permission.ACCESS_NOTIFICATION_POLICY)
+                return DevicePermissions.requiredSpecial(context, "dnd_policy", "Do Not Disturb access for ACoworkNode")
             }
             am.ringerMode = when (write) {
                 "normal" -> AudioManager.RINGER_MODE_NORMAL
@@ -134,7 +134,7 @@ object SystemControlHandler {
         val nm = context.getSystemService(android.app.NotificationManager::class.java)
         val write = args.optString("filter")
         if (write.isNotBlank() && !nm.isNotificationPolicyAccessGranted) {
-            return DevicePermissions.required(context, Manifest.permission.ACCESS_NOTIFICATION_POLICY)
+            return DevicePermissions.requiredSpecial(context, "dnd_policy", "Do Not Disturb access for ACoworkNode")
         }
         if (write.isNotBlank()) {
             val v = when (write) {
@@ -273,7 +273,7 @@ object SystemControlHandler {
         val writesMode = args.optString("brightness_mode").isNotBlank()
         if (writesValue || writesMode) {
             if (!Settings.System.canWrite(context)) {
-                return DevicePermissions.required(context, Manifest.permission.WRITE_SETTINGS)
+                return DevicePermissions.requiredSpecial(context, "write_settings", "the modify-system-settings access for ACoworkNode")
             }
             if (writesMode) {
                 val v = when (args.getString("brightness_mode")) {

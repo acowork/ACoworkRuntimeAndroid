@@ -124,6 +124,7 @@ class HostForegroundService : Service() {
         if (deviceKinds.containsKey("media")) parts += "playback"
         if (deviceKinds.containsKey("connected")) parts += "bluetooth/usb"
         if (deviceKinds.containsKey("projection")) parts += "screen"
+        if (deviceKinds.containsKey("location")) parts += "location"
         return "Using " + parts.joinToString(", ")
     }
 
@@ -143,6 +144,12 @@ class HostForegroundService : Service() {
         }
         if (deviceKinds.containsKey("projection") && Build.VERSION.SDK_INT >= 29) {
             type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+        }
+        if (Build.VERSION.SDK_INT >= 29 && deviceKinds.containsKey("location") &&
+            (granted(android.Manifest.permission.ACCESS_FINE_LOCATION) ||
+                granted(android.Manifest.permission.ACCESS_COARSE_LOCATION))
+        ) {
+            type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
         }
         return type
     }

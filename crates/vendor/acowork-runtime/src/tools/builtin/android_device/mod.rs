@@ -110,6 +110,10 @@ fn call_timeout(tool: &str, args: &Value) -> Duration {
         (tool, args.get("op").and_then(|v| v.as_str())),
         ("android_audio_play", Some("play_and_wait")) | ("android_audio_play", None)
     );
+    // tts_speak with sync waits for playback, up to 60s of speech plus engine lag.
+    let tts_sync = tool == "android_speech"
+        && args.get("op").and_then(|v| v.as_str()) == Some("tts_speak")
+        && args.get("sync").and_then(|v| v.as_bool()).unwrap_or(false);
     let mut ms = 30_000u64
         .saturating_add(duration_ms)
         .saturating_add(wait_ms)
@@ -117,6 +121,9 @@ fn call_timeout(tool: &str, args: &Value) -> Duration {
         .saturating_add(15_000);
     if play_wait {
         ms = ms.max(600_000);
+    }
+    if tts_sync {
+        ms = ms.max(90_000);
     }
     // Stay under the agent loop's 10 minute tool timeout.
     Duration::from_millis(ms.min(590_000))
@@ -241,6 +248,15 @@ fn description(name: &str) -> &'static str {
         }
         "android_intent" => {
             "Explicit intents. op is launch, view, share, dial, sendto, chooser, or resolve. launch takes package_name or an explicit component. view opens a url or a work-dir path through a FileProvider grant. dial opens the dialer and never places the call. resolve lists candidate handlers without starting anything. Background activity launch may be blocked by Android 10+; when it is, the call returns pending_confirmation and posts a notification the user can tap, visible via status."
+        }
+        "android_location" => {
+            "LocationManager. op is status, last, or track. status reports providers, coarse/fine permission and the location foreground-service state. last returns the cached fix per provider. track subscribes for duration_ms (default 60000, max 600000) with provider, min_interval_ms and min_distance_m, and returns every Location plus a GnssStatus satellite table when satellites are visible; out is inline or file. Fine accuracy needs ACCESS_FINE_LOCATION granted; without it only network passes are returned."
+        }
+        "android_speech" => {
+            "Text-to-speech and speech-to-text. op is tts_status, tts_speak, tts_stop, stt_status or stt_recognize. tts_speak takes text, queue_mode (flush or add), voice, speech_rate, pitch, volume and locale; sync true waits for playback to finish. stt_recognize records for duration_ms (default 5000, max 60000) through the system recognizer and returns transcripts with confidence; it shares the microphone lock with audio record, so a busy result means another capture holds it. No audio is ever uploaded by this tool."
+        }
+        "android_notification" => {
+            "Active notifications via NotificationListenerService. op is status, list or dismiss. status reports whether the listener is enabled and guides the user to the system settings page when it is not. list returns the posted notifications with package, title, text and actions. dismiss clears by key or by package. This tool never posts notifications: the remote user's channel is the chat, not the phone's shade."
         }
         _ => "Android device tool",
     }
@@ -562,6 +578,48 @@ fn schema(name: &str) -> Value {
                 "request_code": { "type": "integer", "description": "startActivityForResult semantics; the bridge collects the result, visible in the next status." },
                 "limit": { "type": "integer", "description": "resolve only: candidate cap. Default 20." },
                 "output": { "type": "string", "enum": ["inline", "file"] }
+            }
+        }),
+        "android_location" => json!({
+            "type": "object",
+            "properties": {
+                "op": { "type": "string", "enum": ["status", "last", "track"], "description": "Default status." },
+                "provider": { "type": "string", "enum": ["gps", "network", "fused"], "description": "track: default gps with network fallback reported in the result. last: all providers when omitted." },
+                "min_interval_ms": { "type": "integer", "description": "track: request minimum. Default 1000." },
+                "min_distance_m": { "type": "number", "description": "track: request minimum. Default 0." },
+                "duration_ms": { "type": "integer", "description": "track: sampling window. Default 60000, max 600000." },
+                "out": { "type": "string", "enum": ["inline", "file"], "description": "track: file writes the samples under device-captures with path and sha256." }
+            }
+        }),
+        "android_speech" => json!({
+            "type": "object",
+            "properties": {
+                "op": { "type": "string", "enum": ["tts_status", "tts_speak", "tts_stop", "stt_status", "stt_recognize"], "description": "Default tts_status." },
+                "text": { "type": "string", "description": "tts_speak: what to say." },
+                "queue_mode": { "type": "string", "enum": ["flush", "add"], "description": "tts_speak: QUEUE_FLUSH or QUEUE_ADD. Default flush." },
+                "utterance_id": { "type": "string", "description": "tts_speak: caller-chosen id, echoed in status and stop." },
+                "language": { "type": "string", "description": "BCP-47-ish parts for both engines: language, plus country and variant." },
+                "country": { "type": "string" },
+                "variant": { "type": "string" },
+                "voice": { "type": "string", "description": "tts_speak: a voice name from tts_status." },
+                "speech_rate": { "type": "number", "description": "tts_speak: 1.0 normal." },
+                "pitch": { "type": "number", "description": "tts_speak: 1.0 normal." },
+                "volume": { "type": "number", "description": "tts_speak: 0.0 to 1.0." },
+                "sync": { "type": "boolean", "description": "tts_speak: wait until playback finishes (max 60s) instead of returning at once. Default false." },
+                "duration_ms": { "type": "integer", "description": "stt_recognize: recording window. Default 5000, max 60000." },
+                "free_form": { "type": "boolean", "description": "stt_recognize: unrestricted speech instead of a phrase list. Default true." },
+                "max_results": { "type": "integer", "description": "stt_recognize: transcript candidates. Default 3." },
+                "audio_source": { "type": "string", "description": "stt_recognize: mic source override passed to the recognizer." }
+            }
+        }),
+        "android_notification" => json!({
+            "type": "object",
+            "properties": {
+                "op": { "type": "string", "enum": ["status", "list", "dismiss"], "description": "Default status. Never posts." },
+                "keys": { "type": "array", "items": { "type": "string" }, "description": "dismiss: StatusBarNotification keys from list." },
+                "packages": { "type": "array", "items": { "type": "string" }, "description": "dismiss: clear every notification from these packages. list: filter." },
+                "include_ongoing": { "type": "boolean", "description": "list: include ongoing notifications. Default true." },
+                "limit": { "type": "integer", "description": "list: cap. Default 50." }
             }
         }),
         _ => json!({"type": "object"}),

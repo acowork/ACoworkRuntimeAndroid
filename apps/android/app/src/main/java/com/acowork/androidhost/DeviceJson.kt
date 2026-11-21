@@ -121,6 +121,10 @@ object DeviceJson {
      * for `output=file`, write the JSON beside the other captures.
      */
     fun finish(content: String, data: JSONObject, workDir: String, output: String?): JSONObject {
+        // An inner handler's error object is a complete response, not payload.
+        // Nesting it under ok:true made permission_required invisible to the
+        // caller's error handling (found in the batch-2 device smoke).
+        if (data.has("ok") && !data.optBoolean("ok")) return data
         val text = data.toString()
         val spill = output == "file" || text.length > SPILL_BUDGET
         if (!spill || workDir.isBlank()) return ok(content, data)

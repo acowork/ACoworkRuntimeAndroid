@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.hardware.usb.UsbManager
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -136,6 +137,21 @@ class MainActivity : AppCompatActivity() {
         if (usbDevice != null) requestUsbPermission(usbDevice)
         if (screen == "accessibility") openScreenControlSettings()
         if (screen == "projection") ScreenCaptureConsentActivity.launch(this)
+        if (screen == "write_settings") openSpecialSettings(Settings.ACTION_MANAGE_WRITE_SETTINGS, "package:$packageName")
+        if (screen == "dnd_policy") openSpecialSettings(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS, null)
+        if (screen == "notification_access") openSpecialSettings(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS, null)
+    }
+
+    /** Some OEM builds ship these settings screens without a resolvable activity. */
+    private fun openSpecialSettings(action: String, dataScheme: String?) {
+        val intent = Intent(action).apply { data = dataScheme?.let { Uri.parse(it) } }
+        if (intent.resolveActivity(packageManager) == null) {
+            Toast.makeText(this, "This device has no $action screen; open it from Settings manually.", Toast.LENGTH_LONG).show()
+            return
+        }
+        runCatching { startActivity(intent) }.onFailure {
+            Toast.makeText(this, "Could not open the settings page: ${it.message}", Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun openScreenControlSettings() {

@@ -22,7 +22,17 @@
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
-    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="30" />
+    <!-- android_location: fine and coarse fixes (dangerous, runtime prompt).
+         The foreground service must carry the location type while tracking. -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+    <!-- android_system_control write paths: special permissions granted from
+         system settings screens, not runtime dialogs. The handlers return
+         permission_required with the settings action when they are missing. -->
+    <uses-permission android:name="android.permission.WRITE_SETTINGS"
+        tools:ignore="ProtectedPermissions" />
+    <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
     <!-- Shared storage workspaces (/sdcard). Without this the app is not in
          sdcard_rw, so listing the canonical /storage/emulated/0 path is EACCES
          and the runtime turns that into HTTP 500. Private app dirs are unaffected. -->
@@ -37,6 +47,17 @@
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
     <uses-feature android:name="android.hardware.usb.host" android:required="false" />
+
+    <!-- Package visibility (API 30+): without these the speech recognizer and
+         TTS engine queries answer empty on Android 11+ devices. -->
+    <queries>
+        <intent>
+            <action android:name="android.speech.action.RECOGNIZE_SPEECH" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+    </queries>
 
     <application
         android:name=".HostApp"
@@ -67,7 +88,20 @@
         <service
             android:name=".HostForegroundService"
             android:exported="false"
-            android:foregroundServiceType="dataSync|camera|microphone|mediaPlayback|connectedDevice|mediaProjection" />
+            android:foregroundServiceType="dataSync|camera|microphone|mediaPlayback|connectedDevice|mediaProjection|location" />
+
+        <!-- android_notification: read-only view of posted notifications.
+             Enabled from System Settings > Notification access; status op
+             reports and deep-links there when it is not. -->
+        <service
+            android:name=".NotificationListener"
+            android:exported="false"
+            android:label="ACowork Node"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
 
         <service
             android:name=".HostAccessibilityService"

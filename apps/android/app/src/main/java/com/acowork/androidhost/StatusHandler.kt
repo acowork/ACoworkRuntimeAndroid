@@ -500,9 +500,10 @@ object DevicePermissions {
         if (Build.VERSION.SDK_INT >= 31) {
             names.add(Manifest.permission.BLUETOOTH_SCAN)
             names.add(Manifest.permission.BLUETOOTH_CONNECT)
-        } else {
-            names.add(Manifest.permission.ACCESS_FINE_LOCATION)
         }
+        // android_location is a first-class tool: ask once at onboarding.
+        names.add(Manifest.permission.ACCESS_FINE_LOCATION)
+        names.add(Manifest.permission.ACCESS_COARSE_LOCATION)
         if (Build.VERSION.SDK_INT >= 29) names.add(Manifest.permission.ACTIVITY_RECOGNITION)
         return names
     }
@@ -541,6 +542,24 @@ object DevicePermissions {
             "Enable the ACoworkNode accessibility service in Android Settings, then retry. The app cannot turn this on by itself.",
         )
     }
+
+    /**
+     * Special-access permissions (WRITE_SETTINGS, notification policy,
+     * notification listener) have no runtime dialog. The notification opens
+     * the matching system settings screen; MainActivity maps the screen tag.
+     */
+    fun requiredSpecial(context: Context, screen: String, what: String): JSONObject {
+        notify(context, null, null, screen)
+        return DeviceJson.err(
+            "permission_required",
+            "Enable $what in system settings; the ACoworkNode notification opens the page. Retry after.",
+        )
+    }
+
+    fun requiredNotificationAccess(context: Context): JSONObject =
+        requiredSpecial(context, "notification_access", "notification access for ACoworkNode")
+
+    fun notifyNotificationAccess(context: Context) = notify(context, null, null, "notification_access")
 
     fun requiredProjection(context: Context): JSONObject {
         notifyProjection(context)
