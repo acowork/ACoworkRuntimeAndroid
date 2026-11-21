@@ -12,6 +12,7 @@ import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.Image
 import android.media.ImageReader
+import android.media.MediaRecorder
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Build
@@ -62,21 +63,196 @@ object AndroidUseHandler {
     fun handle(context: Context, workDir: String, args: JSONObject, agent: String): JSONObject {
         val op = args.optString("op").ifBlank { "status" }
         if (op == "status") return status(context, workDir, args)
+        // record_status does not take the screen lock (design 3.12): it is the
+        // polling path for the async state machine and must stay readable.
+        if (op == "record_status") return recordStatus(context, workDir, args)
         if (!DeviceBridge.tryAcquireScreen(agent)) {
             return DeviceJson.err("busy", DeviceBridge.busyMessage("screen", DeviceBridge.screenHolder()))
         }
         return try {
+            // While a VirtualDisplay holds the projection, the screenshot path
+            // is unstable; refuse instead of racing it (design 3.12).
+            if (isRecording() && op != "record_start" && op != "record_stop") {
+                return DeviceJson.err("busy", DeviceBridge.busyMessage("screen", "screen recording"))
+            }
             when (op) {
                 "screenshot" -> screenshot(context, workDir, args, includeTree = args.optBoolean("include_tree", false))
                 "snapshot" -> snapshot(context, workDir, args)
                 "tap", "long_press", "swipe", "drag", "gesture", "type", "node", "global" ->
                     act(context, workDir, args, op)
+                "record_start" -> recordStart(context, workDir, args, agent)
+                "record_stop" -> recordStop(workDir, args, agent)
                 else -> throw IllegalArgumentException("unknown op $op")
             }
         } finally {
             DeviceBridge.releaseScreen()
         }
     }
+
+    private fun isRecording(): Boolean = synchronized(recordLock) { recording != null }
+
+    private fun recordStart(context: Context, workDir: String, args: JSONObject, agent: String): JSONObject {
+        val existing = synchronized(recordLock) { recording }
+        if (existing != null) {
+            if (existing.agent != agent) {
+                return DeviceJson.err("busy", DeviceBridge.busyMessage("screen recording", existing.agent))
+            }
+            return JSONObject()
+                .put("already_recording", true)
+                .put("id", existing.id)
+                .put("path", existing.file.path)
+                .put("elapsed_ms", System.currentTimeMillis() - existing.startedAtMs)
+        }
+        val proj = synchronized(projectionLock) { projection } ?: return DevicePermissions.requiredProjection(context)
+        val file = DeviceJson.captureFile(workDir, args.optString("output_path").ifBlank { null }, "mp4")
+        val metrics = displayMetrics(context, args.optInt("display_id", android.view.Display.DEFAULT_DISPLAY))
+        var width = args.optJSONArray("video_size")?.takeIf { it.length() == 2 }?.let { listOf(it.getInt(0), it.getInt(1)) }?.get(0)
+            ?: scaleLongEdge(metrics.widthPixels, metrics.heightPixels, 1280).first
+        var height = args.optJSONArray("video_size")?.takeIf { it.length() == 2 }?.let { listOf(it.getInt(0), it.getInt(1)) }?.get(1)
+            ?: scaleLongEdge(metrics.widthPixels, metrics.heightPixels, 1280).second
+        width -= width % 2
+        height -= height % 2
+        val frameRate = args.optInt("frame_rate", 15).coerceIn(1, 60)
+        val bitRate = args.optInt("bit_rate", 6_000_000).coerceIn(500_000, 40_000_000)
+        val maxDuration = args.optLong("max_duration_ms", 300_000L).coerceIn(1_000L, 600_000L)
+        val id = java.util.UUID.randomUUID().toString()
+        val recorder = if (Build.VERSION.SDK_INT >= 31) MediaRecorder(context) else @Suppress("DEPRECATION") MediaRecorder()
+        var display: VirtualDisplay? = null
+        try {
+            recorder.setVideoSource(MediaRecorder.VideoSource.SURFACE)
+            recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+            recorder.setVideoEncoder(MediaRecorder.VideoEncoder.H264)
+            recorder.setOutputFile(file.path)
+            recorder.setVideoSize(width, height)
+            recorder.setVideoFrameRate(frameRate)
+            recorder.setVideoEncodingBitRate(bitRate)
+            recorder.setMaxDuration(maxDuration.toInt())
+            recorder.setOnInfoListener { _, what, _ ->
+                if (what == MediaRecorder.MEDIA_RECORDER_INFO_MAX_DURATION_REACHED) finalizeStop()
+            }
+            recorder.prepare()
+            display = proj.createVirtualDisplay(
+                "acowork-record-$id",
+                width,
+                height,
+                metrics.densityDpi,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                recorder.surface,
+                object : android.hardware.display.VirtualDisplay.Callback() {
+                    override fun onStopped() { finalizeStop() }
+                },
+                DeviceBridge.handler,
+            )
+            recorder.start()
+        } catch (t: SecurityException) {
+            // API 34+ revokes the projection token between calls: the answer is
+            // a fresh in-person consent, not a silent retry.
+            runCatching { display?.release() }
+            runCatching { recorder.reset(); recorder.release() }
+            return DevicePermissions.requiredProjection(context)
+        } catch (t: Throwable) {
+            runCatching { display?.release() }
+            runCatching { recorder.reset(); recorder.release() }
+            throw t
+        }
+        synchronized(recordLock) {
+            recording = Recording(id, agent, file, System.currentTimeMillis(), width, height, frameRate, bitRate, maxDuration, recorder, display)
+        }
+        DeviceBridge.pushKind("projection")
+        val o = JSONObject()
+            .put("recording", true)
+            .put("id", id)
+            .put("path", file.path)
+            .put("video_size", JSONArray(listOf(width, height)))
+            .put("frame_rate", frameRate)
+            .put("bit_rate", bitRate)
+            .put("max_duration_ms", maxDuration)
+        if (args.optBoolean("audio", false)) {
+            o.put("audio", false)
+            o.put("audio_unavailable", "projection_audio_capture_not_wired")
+        }
+        return DeviceJson.finish("android_use record_start", o, workDir, args.optString("output").ifBlank { null })
+    }
+
+    private fun recordStop(workDir: String, args: JSONObject, agent: String): JSONObject {
+        val held = synchronized(recordLock) { recording }
+            ?: return JSONObject().put("recording", false).put("was_recording", false)
+        if (held.agent != agent) {
+            return DeviceJson.err("busy", DeviceBridge.busyMessage("screen recording", held.agent))
+        }
+        val data = finalizeStop()
+        return DeviceJson.finish("android_use record_stop", data, workDir, args.optString("output").ifBlank { null })
+    }
+
+    private fun recordStatus(context: Context, workDir: String, args: JSONObject): JSONObject {
+        val held = synchronized(recordLock) { recording }
+        val data = if (held == null) {
+            JSONObject()
+                .put("recording", false)
+                .put("last", lastStopped ?: JSONObject.NULL)
+        } else {
+            JSONObject()
+                .put("recording", true)
+                .put("id", held.id)
+                .put("path", held.file.path)
+                .put("elapsed_ms", System.currentTimeMillis() - held.startedAtMs)
+                .put("max_duration_ms", held.maxDurationMs)
+                .put("video_size", JSONArray(listOf(held.width, held.height)))
+                .put("frame_rate", held.frameRate)
+        }
+        return DeviceJson.finish("android_use record_status", data, workDir, args.optString("output").ifBlank { null })
+    }
+
+    /** Stops and finalizes once; safe from the max-duration listener, a projection
+     *  stop, or an explicit record_stop — the first caller wins, the rest see null. */
+    private fun finalizeStop(): JSONObject {
+        val held = synchronized(recordLock) {
+            val r = recording
+            recording = null
+            r
+        } ?: return JSONObject().put("recording", false).put("was_recording", false)
+        val durationMs = System.currentTimeMillis() - held.startedAtMs
+        runCatching { held.display.release() }
+        runCatching { held.recorder.stop() }
+        runCatching { held.recorder.reset(); held.recorder.release() }
+        DeviceBridge.popKind("projection")
+        val size = if (held.file.exists()) held.file.length() else 0L
+        val summary = JSONObject()
+            .put("recording", false)
+            .put("stopped", true)
+            .put("id", held.id)
+            .put("path", held.file.path)
+            .put("duration_ms", durationMs)
+            .put("size_bytes", size)
+            .put("sha256", if (size > 0) DeviceJson.sha256File(held.file) else JSONObject.NULL)
+        synchronized(recordLock) { lastStopped = summary }
+        return summary
+    }
+
+    private fun scaleLongEdge(width: Int, height: Int, maxEdge: Int): Pair<Int, Int> {
+        val longEdge = maxOf(width, height)
+        if (longEdge <= maxEdge) return width to height
+        val factor = maxEdge.toFloat() / longEdge
+        return (width * factor).toInt() to (height * factor).toInt()
+    }
+
+    private class Recording(
+        val id: String,
+        val agent: String,
+        val file: java.io.File,
+        val startedAtMs: Long,
+        val width: Int,
+        val height: Int,
+        val frameRate: Int,
+        val bitRate: Int,
+        val maxDurationMs: Long,
+        val recorder: MediaRecorder,
+        val display: VirtualDisplay,
+    )
+
+    private val recordLock = Any()
+    private var recording: Recording? = null
+    private var lastStopped: JSONObject? = null
 
     fun status(context: Context, workDir: String, args: JSONObject): JSONObject {
         val data = JSONObject()

@@ -214,7 +214,17 @@ object DeviceBridge {
         val args = req.optJSONObject("args") ?: JSONObject()
         val workDir = req.optString("work_dir")
         val agent = req.optString("agent_id")
-        val result = try {
+        val result = route(tool, args, workDir, agent)
+        audit(homeOf(workDir), agent, tool, args, result)
+        return envelope(req.optString("id"), result)
+    }
+
+    /**
+     * Tool name → handler. Shared by the socket dispatch and the adb debug
+     * broadcast so both exercise the same routing table.
+     */
+    fun route(tool: String, args: JSONObject, workDir: String, agent: String): JSONObject =
+        try {
             when (tool) {
                 "android_device_status" -> StatusHandler.query(appContext, workDir, args)
                 "android_photo" -> PhotoHandler.take(appContext, cameraHandler, workDir, args, agent)
@@ -225,6 +235,10 @@ object DeviceBridge {
                 "android_ble_gatt" -> BleGattHandler.handle(appContext, handler, args, agent)
                 "android_usb_hid" -> UsbHidHandler.handle(appContext, handler, workDir, args, agent)
                 "android_use" -> AndroidUseHandler.handle(appContext, workDir, args, agent)
+                "android_clipboard" -> ClipboardHandler.handle(appContext, workDir, args, agent)
+                "android_sensor" -> SensorHandler.handle(appContext, workDir, args, agent)
+                "android_system_control" -> SystemControlHandler.handle(appContext, workDir, args, agent)
+                "android_intent" -> IntentHandler.handle(appContext, workDir, args, agent)
                 else -> DeviceJson.err("invalid_argument", "unknown device tool $tool")
             }
         } catch (t: DeviceBusyException) {
@@ -237,9 +251,6 @@ object DeviceBridge {
         } catch (t: Throwable) {
             DeviceJson.err("failed", t.message ?: t.toString())
         }
-        audit(homeOf(workDir), agent, tool, args, result)
-        return envelope(req.optString("id"), result)
-    }
 
     private fun envelope(id: String?, body: JSONObject): JSONObject {
         body.put("v", 1)

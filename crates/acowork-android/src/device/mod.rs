@@ -34,6 +34,10 @@ pub const TOOL_NAMES: &[&str] = &[
     "android_ble_gatt",
     "android_usb_hid",
     "android_use",
+    "android_clipboard",
+    "android_sensor",
+    "android_system_control",
+    "android_intent",
 ];
 
 /// One tool call from the engine.
@@ -159,7 +163,11 @@ pub fn endpoint_from_home(home: &Path) -> Option<String> {
 }
 
 /// Send `req` and wait up to `timeout` for one JSON line back.
-pub fn call(sock: &Path, req: &DeviceRequest, timeout: Duration) -> Result<DeviceResponse, DeviceError> {
+pub fn call(
+    sock: &Path,
+    req: &DeviceRequest,
+    timeout: Duration,
+) -> Result<DeviceResponse, DeviceError> {
     #[cfg(unix)]
     {
         unix_call(sock, req, timeout)
@@ -239,19 +247,27 @@ fn unix_call(
     loop {
         let mut chunk = [0u8; 8192];
         let n = std::io::Read::read(&mut reader, &mut chunk).map_err(|e| {
-            if e.kind() == std::io::ErrorKind::WouldBlock || e.kind() == std::io::ErrorKind::TimedOut
+            if e.kind() == std::io::ErrorKind::WouldBlock
+                || e.kind() == std::io::ErrorKind::TimedOut
             {
-                DeviceError::Io(format!("device bridge timed out after {}ms", timeout.as_millis()))
+                DeviceError::Io(format!(
+                    "device bridge timed out after {}ms",
+                    timeout.as_millis()
+                ))
             } else {
                 DeviceError::Io(e.to_string())
             }
         })?;
         if n == 0 {
-            return Err(DeviceError::Protocol("device bridge closed before a response".into()));
+            return Err(DeviceError::Protocol(
+                "device bridge closed before a response".into(),
+            ));
         }
         buf.extend_from_slice(&chunk[..n]);
         if buf.len() > MAX_LINE {
-            return Err(DeviceError::Protocol("device bridge response exceeds 8MB".into()));
+            return Err(DeviceError::Protocol(
+                "device bridge response exceeds 8MB".into(),
+            ));
         }
         if let Some(pos) = buf.iter().position(|b| *b == b'\n') {
             let response: DeviceResponse = serde_json::from_slice(&buf[..pos])
@@ -298,10 +314,14 @@ mod tests {
 
     #[test]
     fn tool_name_list_matches_the_design() {
-        assert_eq!(TOOL_NAMES.len(), 9);
+        assert_eq!(TOOL_NAMES.len(), 13);
         assert!(TOOL_NAMES.contains(&"android_usb_hid"));
         assert!(TOOL_NAMES.contains(&"android_device_status"));
         assert!(TOOL_NAMES.contains(&"android_use"));
+        assert!(TOOL_NAMES.contains(&"android_clipboard"));
+        assert!(TOOL_NAMES.contains(&"android_sensor"));
+        assert!(TOOL_NAMES.contains(&"android_system_control"));
+        assert!(TOOL_NAMES.contains(&"android_intent"));
     }
 
     #[cfg(unix)]

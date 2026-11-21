@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- android_intent view/share surface: only the agent work dirs are shareable.
+     The external root covers <home>/agents/<id>/... paths; a broader root would
+     turn a FileProvider grant into a filesystem read primitive. -->
+<paths>
+    <external-path name="external" path="." />
+    <files-path name="files" path="." />
+</paths>

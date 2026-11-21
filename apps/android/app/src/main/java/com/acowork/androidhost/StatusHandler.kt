@@ -17,7 +17,12 @@ object StatusHandler {
         val wanted = HashSet<String>()
         val sections = args.optJSONArray("sections")
         if (sections == null || sections.length() == 0) {
-            wanted.addAll(listOf("permissions", "features", "cameras", "audio_devices", "microphones", "bluetooth", "usb", "bridge"))
+            wanted.addAll(
+                listOf(
+                    "permissions", "features", "cameras", "audio_devices", "microphones", "bluetooth", "usb", "bridge",
+                    "battery", "storage", "network", "telephony", "display",
+                ),
+            )
         } else {
             for (i in 0 until sections.length()) wanted.add(sections.getString(i))
         }
@@ -30,6 +35,11 @@ object StatusHandler {
         if ("bluetooth" in wanted) data.put("bluetooth", bluetooth(context))
         if ("usb" in wanted) data.put("usb", usb(context))
         if ("bridge" in wanted) data.put("bridge", DeviceBridge.snapshot())
+        if ("battery" in wanted) data.put("battery", battery(context))
+        if ("storage" in wanted) data.put("storage", storage(context))
+        if ("network" in wanted) data.put("network", network(context))
+        if ("telephony" in wanted) data.put("telephony", telephony(context))
+        if ("display" in wanted) data.put("display", display(context))
         return DeviceJson.finish("device status", data, workDir, args.optString("output").ifBlank { null })
     }
 
@@ -192,6 +202,288 @@ object StatusHandler {
         AudioDeviceInfo.TYPE_USB_HEADSET -> "usb_headset"
         else -> type.toString()
     }
+
+    /** Sticky broadcast, read without registering anything. No permission, no side effect. */
+    private fun battery(context: Context): JSONObject {
+        val intent = context.registerReceiver(null, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED))
+            ?: return JSONObject().put("available", false)
+        val x = intent.extras ?: return JSONObject().put("available", false)
+        val o = JSONObject()
+            .put("available", true)
+            .put("level", x.getInt("level"))
+            .put("scale", x.getInt("scale"))
+            .put("status", batteryStatusName(x.getInt("status")))
+            .put("plugged", x.getInt("plugged"))
+            .put("health", batteryHealthName(x.getInt("health")))
+            .put("present", x.getBoolean("present"))
+            .put("voltage_mv", x.getInt("voltage"))
+            .put("temperature_c", x.getInt("temperature") / 10.0)
+            .put("technology", x.getString("technology"))
+        val bm = context.getSystemService(android.os.BatteryManager::class.java)
+        // getLongProperty reports BATTERY_PROPERTY_UNKNOWN (Long.MIN_VALUE) when the
+        // driver does not back the property; pass that through as null, not a fake number.
+        fun prop(id: Int): Any {
+            val v = bm.getLongProperty(id)
+            return if (v == Long.MIN_VALUE) JSONObject.NULL else v
+        }
+        o.put("charge_counter_uah", prop(android.os.BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER))
+            .put("current_now", prop(android.os.BatteryManager.BATTERY_PROPERTY_CURRENT_NOW))
+            .put("current_average", prop(android.os.BatteryManager.BATTERY_PROPERTY_CURRENT_AVERAGE))
+            .put("energy_counter_nwh", prop(android.os.BatteryManager.BATTERY_PROPERTY_ENERGY_COUNTER))
+        if (Build.VERSION.SDK_INT >= 21) {
+            val ms = bm.computeChargeTimeRemaining()
+            o.put("charge_time_remaining_ms", if (ms < 0) JSONObject.NULL else ms)
+        }
+        if (Build.VERSION.SDK_INT >= 29 && x.containsKey(android.os.BatteryManager.EXTRA_CYCLE_COUNT)) {
+            o.put("cycle_count", x.getInt(android.os.BatteryManager.EXTRA_CYCLE_COUNT))
+        }
+        return o
+    }
+
+    private fun batteryStatusName(status: Int): String = when (status) {
+        android.os.BatteryManager.BATTERY_STATUS_UNKNOWN -> "unknown"
+        android.os.BatteryManager.BATTERY_STATUS_CHARGING -> "charging"
+        android.os.BatteryManager.BATTERY_STATUS_DISCHARGING -> "discharging"
+        android.os.BatteryManager.BATTERY_STATUS_NOT_CHARGING -> "not_charging"
+        android.os.BatteryManager.BATTERY_STATUS_FULL -> "full"
+        else -> "status_$status"
+    }
+
+    private fun batteryHealthName(health: Int): String = when (health) {
+        android.os.BatteryManager.BATTERY_HEALTH_UNKNOWN -> "unknown"
+        android.os.BatteryManager.BATTERY_HEALTH_GOOD -> "good"
+        android.os.BatteryManager.BATTERY_HEALTH_OVERHEAT -> "overheat"
+        android.os.BatteryManager.BATTERY_HEALTH_DEAD -> "dead"
+        android.os.BatteryManager.BATTERY_HEALTH_OVER_VOLTAGE -> "over_voltage"
+        android.os.BatteryManager.BATTERY_HEALTH_UNSPECIFIED_FAILURE -> "unspecified_failure"
+        android.os.BatteryManager.BATTERY_HEALTH_COLD -> "cold"
+        else -> "health_$health"
+    }
+
+    private fun storage(context: Context): JSONObject {
+        val sm = context.getSystemService(android.os.storage.StorageManager::class.java)
+        val arr = JSONArray()
+        for (volume in sm.storageVolumes) {
+            val item = JSONObject()
+                .put("uuid", volume.uuid ?: JSONObject.NULL)
+                .put("description", volume.getDescription(context) ?: JSONObject.NULL)
+                .put("primary", volume.isPrimary)
+                .put("removable", volume.isRemovable)
+                .put("emulated", volume.isEmulated)
+            if (Build.VERSION.SDK_INT >= 31) item.put("state", volume.state)
+            val path = runCatching {
+                StorageHandlerVolumePath.of(volume)
+            }.getOrNull() ?: android.os.Environment.getExternalStorageDirectory().takeIf { volume.isPrimary }
+            if (path != null && path.exists()) {
+                val fs = android.os.StatFs(path.path)
+                item.put("path", path.path)
+                    .put("total_bytes", fs.totalBytes)
+                    .put("available_bytes", fs.availableBytes)
+                    .put("free_bytes", fs.freeBytes)
+            } else {
+                item.put("path_unavailable", true)
+            }
+            arr.put(item)
+        }
+        return JSONObject().put("volumes", arr)
+    }
+
+    private fun network(context: Context): JSONObject {
+        val cm = context.getSystemService(android.net.ConnectivityManager::class.java)
+        val arr = JSONArray()
+        for (net in cm.allNetworks) {
+            val caps = runCatching { cm.getNetworkCapabilities(net) }.getOrNull() ?: continue
+            val item = JSONObject()
+                .put("network", net.toString())
+                .put("transports", transportsOf(caps))
+                .put("metered", !caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED))
+                .put("temporarily_not_metered", caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_TEMPORARILY_NOT_METERED))
+                .put("not_roaming", caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_ROAMING))
+                .put("not_suspended", caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED))
+                .put("not_vpn", caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_VPN))
+                .put("validated", caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED))
+                .put("internet", caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET))
+                .put("capabilities", JSONArray(caps.capabilities.toList()))
+            if (Build.VERSION.SDK_INT >= 25) {
+                item.put("bandwidth_up_kbps", caps.linkUpstreamBandwidthKbps)
+                    .put("bandwidth_down_kbps", caps.linkDownstreamBandwidthKbps)
+            }
+            val props = runCatching { cm.getLinkProperties(net) }.getOrNull()
+            if (props != null) {
+                item.put("interface", props.interfaceName)
+                    .put("addresses", JSONArray(props.linkAddresses.map { it.toString() }))
+                    .put("dns_servers", JSONArray(props.dnsServers.map { it.hostAddress ?: "?" }))
+                    .put("routes", JSONArray(props.routes.map { it.toString() }))
+            }
+            arr.put(item)
+        }
+        val o = JSONObject()
+            .put("networks", arr)
+            .put("active_network", runCatching { cm.activeNetwork?.toString() }.getOrNull() ?: JSONObject.NULL)
+        val tm = context.getSystemService(android.telephony.TelephonyManager::class.java)
+        o.put("cell_data_state", dataStateName(tm.dataState))
+        o.put("wifi_scan_always_available", runCatching {
+            context.getSystemService(android.net.wifi.WifiManager::class.java).isScanAlwaysAvailable
+        }.getOrNull() ?: JSONObject.NULL)
+        return o
+    }
+
+    private fun transportsOf(caps: android.net.NetworkCapabilities): JSONArray {
+        val names = ArrayList<String>()
+        if (caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)) names.add("wifi")
+        if (caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR)) names.add("cellular")
+        if (caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_BLUETOOTH)) names.add("bluetooth")
+        if (caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET)) names.add("ethernet")
+        if (caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)) names.add("vpn")
+        if (Build.VERSION.SDK_INT >= 31 && caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI_AWARE)) names.add("wifi_aware")
+        if (Build.VERSION.SDK_INT >= 33 && caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_LOWPAN)) names.add("lowpan")
+        return JSONArray(names)
+    }
+
+    private fun telephony(context: Context): JSONObject {
+        val tm = context.getSystemService(android.telephony.TelephonyManager::class.java)
+        val granted = ContextCompat.checkSelfPermission(context, android.Manifest.permission.READ_PHONE_STATE) ==
+            PackageManager.PERMISSION_GRANTED
+        val o = JSONObject()
+            .put("read_phone_state_granted", granted)
+            .put("network_operator", runCatching { tm.networkOperator }.getOrNull() ?: JSONObject.NULL)
+            .put("network_operator_name", runCatching { tm.networkOperatorName }.getOrNull() ?: JSONObject.NULL)
+            .put("sim_operator", runCatching { tm.simOperator }.getOrNull() ?: JSONObject.NULL)
+            .put("sim_operator_name", runCatching { tm.simOperatorName }.getOrNull() ?: JSONObject.NULL)
+        // On API < 30 dataState/dataNetworkType require READ_PHONE_STATE and vendor
+        // builds throw SecurityException from the "public" getters anyway — guard each.
+        runCatching { o.put("phone_type", phoneTypeName(tm.phoneType)) }
+        runCatching { o.put("data_state", dataStateName(tm.dataState)) }
+        runCatching { o.put("data_network_type", networkTypeName(tm.dataNetworkType)) }
+        runCatching { o.put("is_network_roaming", tm.isNetworkRoaming) }
+        runCatching { o.put("voice_mail_number", tm.voiceMailNumber) }
+        if (!granted) {
+            o.put("restricted", true)
+            o.put("restriction_note", "signal strength and cell info need READ_PHONE_STATE; the rest is the public no-permission surface")
+            return o
+        }
+        val ss = runCatching { tm.allCellInfo ?: emptyList() }.getOrNull()
+        if (ss == null) {
+            o.put("cell_info_unavailable", true)
+            return o
+        }
+        val cells = JSONArray()
+        for (c in ss) {
+            // CellInfo.getCellType() is not public API; the class name carries
+            // the same information (CellInfoLte -> lte).
+            val item = JSONObject()
+                .put("type", c.javaClass.simpleName.removePrefix("CellInfo").lowercase())
+                .put("registered", c.isRegistered)
+                .put("timestamp_ms", c.timestampMillis)
+            runCatching {
+                val id = c.cellIdentity
+                if (id is android.telephony.CellIdentityGsm) item.put("mcc", id.mcc).put("mnc", id.mnc).put("lac", id.lac).put("cid", id.cid)
+                if (id is android.telephony.CellIdentityWcdma) item.put("mcc", id.mcc).put("mnc", id.mnc).put("lac", id.lac).put("cid", id.cid)
+                if (id is android.telephony.CellIdentityLte) item.put("mcc", id.mcc).put("mnc", id.mnc).put("ci", id.ci).put("pci", id.pci)
+                if (id is android.telephony.CellIdentityNr && Build.VERSION.SDK_INT >= 26) {
+                    item.put("mcc", id.mccString).put("mnc", id.mncString).put("nci", id.nci).put("pci", id.pci)
+                }
+            }
+            runCatching {
+                val sig = c.cellSignalStrength
+                item.put("level", sig.level).put("dbm", sig.dbm)
+            }
+            cells.put(item)
+        }
+        o.put("cell_info", cells)
+        return o
+    }
+
+    private fun phoneTypeName(type: Int): String = when (type) {
+        android.telephony.TelephonyManager.PHONE_TYPE_NONE -> "none"
+        android.telephony.TelephonyManager.PHONE_TYPE_GSM -> "gsm"
+        android.telephony.TelephonyManager.PHONE_TYPE_CDMA -> "cdma"
+        android.telephony.TelephonyManager.PHONE_TYPE_SIP -> "sip"
+        else -> "type_$type"
+    }
+
+    private fun dataStateName(state: Int): String = when (state) {
+        android.telephony.TelephonyManager.DATA_DISCONNECTED -> "disconnected"
+        android.telephony.TelephonyManager.DATA_CONNECTING -> "connecting"
+        android.telephony.TelephonyManager.DATA_CONNECTED -> "connected"
+        android.telephony.TelephonyManager.DATA_SUSPENDED -> "suspended"
+        else -> "state_$state"
+    }
+
+    private fun networkTypeName(type: Int): String = when (type) {
+        android.telephony.TelephonyManager.NETWORK_TYPE_UNKNOWN -> "unknown"
+        android.telephony.TelephonyManager.NETWORK_TYPE_GPRS -> "gprs"
+        android.telephony.TelephonyManager.NETWORK_TYPE_EDGE -> "edge"
+        android.telephony.TelephonyManager.NETWORK_TYPE_UMTS -> "umts"
+        android.telephony.TelephonyManager.NETWORK_TYPE_HSPA -> "hspa"
+        android.telephony.TelephonyManager.NETWORK_TYPE_LTE -> "lte"
+        android.telephony.TelephonyManager.NETWORK_TYPE_NR -> "nr"
+        else -> "type_$type"
+    }
+
+    private fun display(context: Context): JSONArray {
+        val dm = context.getSystemService(android.hardware.display.DisplayManager::class.java)
+        val arr = JSONArray()
+        for (d in dm.displays) {
+            val metrics = android.util.DisplayMetrics()
+            @Suppress("DEPRECATION")
+            d.getRealMetrics(metrics)
+            val item = JSONObject()
+                .put("id", d.displayId)
+                .put("name", d.name)
+                .put("state", displayStateName(d.state))
+                .put("width_px", metrics.widthPixels)
+                .put("height_px", metrics.heightPixels)
+                .put("density_dpi", metrics.densityDpi)
+                .put("rotation", d.rotation)
+            val modes = JSONArray()
+            for (m in d.supportedModes) {
+                val mode = JSONObject()
+                    .put("mode_id", m.modeId)
+                    .put("width_px", m.physicalWidth)
+                    .put("height_px", m.physicalHeight)
+                    .put("refresh_rate", m.refreshRate)
+                // Vendor forks (EMUI) can drop public-API methods from their
+                // framework.jar; a missing field must not sink the whole section.
+                runCatching { mode.put("alternative_refresh_rates", JSONArray(m.alternativeRefreshRates.toList())) }
+                runCatching { mode.put("hdr_types", JSONArray(m.supportedHdrTypes.toList())) }
+                modes.put(mode)
+            }
+            item.put("modes", modes)
+            if (Build.VERSION.SDK_INT >= 24) {
+                val hdr = runCatching { d.hdrCapabilities }.getOrNull()
+                if (hdr != null) {
+                    item.put("hdr_types", JSONArray(hdr.supportedHdrTypes.toList()))
+                        .put("desired_max_luminance", hdr.desiredMaxLuminance)
+                        .put("desired_max_average_luminance", hdr.desiredMaxAverageLuminance)
+                        .put("desired_min_luminance", hdr.desiredMinLuminance)
+                }
+            }
+            arr.put(item)
+        }
+        return arr
+    }
+
+    private fun displayStateName(state: Int): String = when (state) {
+        android.view.Display.STATE_OFF -> "off"
+        android.view.Display.STATE_ON -> "on"
+        android.view.Display.STATE_DOZE -> "doze"
+        android.view.Display.STATE_DOZE_SUSPEND -> "doze_suspend"
+        android.view.Display.STATE_ON_SUSPEND -> "on_suspend"
+        android.view.Display.STATE_VR -> "vr"
+        else -> "state_$state"
+    }
+}
+
+/** StorageVolume has no public path getter; resolve it through the documented
+ *  hidden member when present and fail soft — the caller marks the volume
+ *  path_unavailable instead of guessing a mount point. */
+object StorageHandlerVolumePath {
+    fun of(volume: android.os.storage.StorageVolume): java.io.File? = runCatching {
+        val method = volume.javaClass.getMethod("getPath")
+        val value = method.invoke(volume) as? String
+        value?.let { java.io.File(it) }
+    }.getOrNull()
 }
 
 object DevicePermissions {
@@ -211,6 +503,7 @@ object DevicePermissions {
         } else {
             names.add(Manifest.permission.ACCESS_FINE_LOCATION)
         }
+        if (Build.VERSION.SDK_INT >= 29) names.add(Manifest.permission.ACTIVITY_RECOGNITION)
         return names
     }
 

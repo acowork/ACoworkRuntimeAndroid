@@ -64,6 +64,50 @@ The host process listens on `{filesDir}/acowork/device-bridge.sock` while the fo
 4. `{"op":"tap","x":0.5,"y":0.5,"normalized":true}` should succeed only with accessibility on; otherwise `permission_required`.
 5. With accessibility off, screenshot/tap must not succeed silently.
 
+## Phase-2 tools (clipboard / sensor / system_control / intent / status sections / screen record)
+
+Zero-privilege batch first — nothing here may prompt on a fully granted device:
+
+1. `android_clipboard` `{"op":"write","text":"acowork"}` then `{"op":"read"}` → the text comes back. `{"op":"clear"}` empties it. Reading a clip written by **another** app while unfocused must return `restricted: true`, never a fake empty success.
+2. `android_sensor` `{"op":"list"}` → non-empty, every entry carries `string_type`/`range`/`min_delay`. `{"op":"read","sensor":"accelerometer","window_ms":500}` → `events` non-empty while the phone moves; a stationary on-change sensor may legitimately return 0 events. `stream_start` twice for the same agent, then a third → the cap error names the limit; `stream_stop` returns `path` + `sha256` and the JSONL parses line-by-line.
+3. `android_system_control` `{"op":"volume","mode":"get"}` → volume/min/max/ringer_mode. `volume_set` then `volume_adjust` — verify with `volume_get`, no UI prompt. `{"op":"vibrate","effect":"tick"}` vibrates (API 29+); `{"op":"torch","on":true}` lights the torch if the camera is free and returns `busy` while `android_photo` holds the camera. `{"op":"screen_state"}` reports `is_interactive`; `keep_screen_on:true` then `screen_state` again → `keep_screen_on: true` with a countdown, auto-released after `keep_screen_on_timeout_ms`.
+4. `android_intent` `{"op":"launch","package_name":"com.android.settings"}` opens Settings from the background node (on API 14+ BAL-restricted devices this must answer `pending_confirmation` + a tap-to-open notification, not `failed`). `{"op":"resolve","url":"https://example.com"}` lists handlers without starting any. `{"op":"view","path":"<a file in the work dir>"}` opens it via a `content://` FileProvider URI — never `file://`. `{"op":"dial","phone_number":"10086"}` opens the dialer and does not call.
+5. `android_device_status` default sections now include `battery` (level/status/plugged/temperature_c), `storage` (volumes with StatFs numbers where readable), `network` (per-network capabilities + interface/dns), `telephony` (operator names without READ_PHONE_STATE; `restricted: true` for cell info), `display` (modes with refresh rates). None of these may prompt.
+6. `android_use` `{"op":"record_start","max_duration_ms":10000}` → `pending` info with `path`; during recording `{"op":"screenshot"}` returns `busy`; `{"op":"record_status"}` answers without taking the screen lock; `record_stop` returns `path`/`duration_ms`/`size_bytes`/`sha256` and the MP4 plays. Let `max_duration_ms` expire instead of stopping: `record_status`/`record_stop` must still report a valid file.
+
+### adb smoke channel (no gateway needed)
+
+Every routed tool is callable over the debug broadcast — same `DeviceBridge.route` the
+socket uses. On a debuggable build the last result is also written to
+`files/smoke-last.json` because EMUI-class firmware drops app logcat:
+
+```bash
+# one-time: the FGS may only start from the foregrounded app on EMUI
+adb shell am start -n com.acowork.androidhost/.MainActivity
+adb shell am broadcast -n com.acowork.androidhost/.HostDebugReceiver \
+  -a com.acowork.androidhost.DEBUG --es cmd start \
+  --es gateway http://<PC-LAN-IP>:19876 --es name smoke
+
+adb shell am broadcast -n com.acowork.androidhost/.HostDebugReceiver \
+  -a com.acowork.androidhost.DEBUG --es cmd device_tool \
+  --es tool android_clipboard --es args '{"op":"read"}'
+
+adb shell run-as com.acowork.androidhost cat files/smoke-last.json
+```
+
+Verified on BLA-AL00 (API 29, 2026-11-21): clipboard write/read/clear (cross-app read
+correctly `restricted`), sensor list/read/stream_start→stop (JSONL + sha256, 127 events),
+system_control volume/ringer/dnd/vibrate/screen_state, intent resolve/launch/dial
+(Settings actually came to front), status battery/storage/network/telephony/display.
+Vendor traps found and fixed there: EMUI's `Display$Mode` lacks `getAlternativeRefreshRates`
+and its `TelephonyManager` throws from "public" getters without the permission — both now
+degrade per-field instead of sinking the section; `BatteryManager.getLongProperty`
+`Long.MIN_VALUE` sentinels report as `null`.
+
+Still manual (needs consent/special access): screen record (MediaProjection tap), torch
+while photo holds camera, dnd/ringer set (notification policy), brightness (WRITE_SETTINGS),
+intent view/share (FileProvider open in another app).
+
 ## Agents → 详情页（会话历史）
 
 一级页点任意 agent 进入二级页，页面只读，数据来自 `{filesDir}/acowork/agents/{instanceId}/memory/private.sqlite`

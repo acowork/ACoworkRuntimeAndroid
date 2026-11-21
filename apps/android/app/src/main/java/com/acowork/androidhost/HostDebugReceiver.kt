@@ -65,6 +65,7 @@ class HostDebugReceiver : BroadcastReceiver() {
                     "device_status" -> deviceStatus(context)
                     "device_photo" -> devicePhoto(context)
                     "device_use" -> deviceUse(context, intent)
+                    "device_tool" -> deviceTool(context, intent)
                     "request_root" -> Native.invoke { requestRoot() }
                     "dangerous" -> {
                         val on = intent?.getStringExtra("on").orEmpty() == "1"
@@ -73,6 +74,15 @@ class HostDebugReceiver : BroadcastReceiver() {
                     else -> """{"ok":false,"error":"unknown cmd `$cmd`"}"""
                 }
                 Log.i(TAG, result)
+                // EMUI and friends can suppress app logcat; a debuggable build
+                // leaves the last result in filesDir for `adb shell run-as` to read.
+                if (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) {
+                    try {
+                        context.openFileOutput("smoke-last.json", Context.MODE_PRIVATE)
+                            .use { it.write(result.toByteArray()) }
+                    } catch (_: Throwable) {
+                    }
+                }
             } catch (t: Throwable) {
                 Log.e(TAG, """{"ok":false,"error":"${t.message}"}""", t)
             } finally {
@@ -117,5 +127,34 @@ class HostDebugReceiver : BroadcastReceiver() {
         val work = context.filesDir.resolve("acowork").absolutePath
         val app = if (DeviceBridge.isReady()) DeviceBridge.appContext else context.applicationContext
         return AndroidUseHandler.handle(app, work, args, "adb-smoke").toString()
+    }
+
+    /**
+     * Generic adb smoke entry for any routed device tool:
+     *
+     * ```
+     * adb shell am broadcast -n com.acowork.androidhost/.HostDebugReceiver \
+     *   -a com.acowork.androidhost.DEBUG --es cmd device_tool \
+     *   --es tool android_clipboard --es args '{"op":"read"}'
+     * ```
+     *
+     * Requires the host (and thus the bridge) to be started; routing and error
+     * mapping are identical to the socket path via DeviceBridge.route.
+     */
+    private fun deviceTool(context: Context, intent: Intent?): String {
+        val tool = intent?.getStringExtra("tool").orEmpty()
+        if (tool.isBlank()) {
+            return """{"ok":false,"error_code":"invalid_argument","error":"--es tool required"}"""
+        }
+        if (!DeviceBridge.isReady()) {
+            return """{"ok":false,"error_code":"bridge_unavailable","error":"start the host first"}"""
+        }
+        val args = try {
+            org.json.JSONObject(intent?.getStringExtra("args").orEmpty().ifBlank { "{}" })
+        } catch (_: Throwable) {
+            return """{"ok":false,"error_code":"invalid_argument","error":"--es args is not JSON"}"""
+        }
+        val work = context.filesDir.resolve("acowork").absolutePath
+        return DeviceBridge.route(tool, args, work, "adb-smoke").toString()
     }
 }

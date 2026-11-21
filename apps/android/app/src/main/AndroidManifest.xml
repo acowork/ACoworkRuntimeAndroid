@@ -27,6 +27,12 @@
          sdcard_rw, so listing the canonical /storage/emulated/0 path is EACCES
          and the runtime turns that into HTTP 500. Private app dirs are unaffected. -->
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
+    <!-- android_system_control: keep_screen_on wake lock and vibration. Both are
+         normal permissions; no runtime prompt. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- android_sensor: step counter / activity recognition (dangerous, API 29+). -->
+    <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
@@ -97,5 +103,17 @@
             android:theme="@style/zxing_CaptureTheme"
             android:windowSoftInputMode="stateAlwaysHidden"
             tools:replace="android:screenOrientation" />
+
+        <!-- android_intent view/share: work-dir files leave the app only as
+             FileProvider URIs with a read grant, never as raw file:// paths. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
     </application>
 </manifest>

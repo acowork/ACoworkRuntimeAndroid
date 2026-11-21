@@ -90,14 +90,19 @@ fn invoke(tool: &str, args: Value, work_dir: String, agent_id: String) -> ToolRe
 }
 
 fn call_timeout(tool: &str, args: &Value) -> Duration {
-    let duration_ms = args.get("duration_ms").and_then(|v| v.as_u64()).unwrap_or(0);
+    let duration_ms = args
+        .get("duration_ms")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0);
     let wait_ms = args
         .get("subscribe_wait_ms")
         .or_else(|| args.get("timeout_ms"))
         .and_then(|v| v.as_u64())
         .unwrap_or(0);
     let scan_ms = if tool == "android_ble_scan" {
-        args.get("duration_ms").and_then(|v| v.as_u64()).unwrap_or(10_000)
+        args.get("duration_ms")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(10_000)
     } else {
         0
     };
@@ -166,7 +171,10 @@ fn fail(code: &str, message: &str) -> ToolResult {
 /// Downscale the captured JPEG so the model can see it without a second tool call.
 fn preview_part(data: &Value) -> Option<ContentPart> {
     let path = data.get("path")?.as_str()?;
-    let img = image::ImageReader::open(Path::new(path)).ok()?.decode().ok()?;
+    let img = image::ImageReader::open(Path::new(path))
+        .ok()?
+        .decode()
+        .ok()?;
     let (w, h) = (img.width(), img.height());
     let long = w.max(h).max(1);
     let scale = if long > 512 { 512.0 / long as f32 } else { 1.0 };
@@ -220,7 +228,19 @@ fn description(name: &str) -> &'static str {
             "USB host for a device that has a HID interface (class 3). op is list, open, close, claim, release, set_configuration, set_interface, control_transfer, transfer, or get_raw_descriptors. control_transfer takes the public UsbDeviceConnection.controlTransfer arguments. This does not make the phone a USB gadget."
         }
         "android_use" => {
-            "Computer-use on this phone: observe the screen and act on it. op is status, screenshot, snapshot (accessibility tree), tap, long_press, swipe, drag, gesture, type, node, or global. Gestures need the ACowork Host accessibility service. Screenshots use AccessibilityService.takeScreenshot on API 30+, otherwise MediaProjection. Does not inject KeyEvents or bypass FLAG_SECURE. include_screenshot defaults true after an action."
+            "Computer-use on this phone: observe the screen and act on it. op is status, screenshot, snapshot (accessibility tree), tap, long_press, swipe, drag, gesture, type, node, global, record_start, record_stop, or record_status. Gestures need the ACowork Host accessibility service. Screenshots use AccessibilityService.takeScreenshot on API 30+, otherwise MediaProjection. Does not inject KeyEvents or bypass FLAG_SECURE. include_screenshot defaults true after an action. Screen recording shares the screen lock: while recording, screenshot returns busy."
+        }
+        "android_clipboard" => {
+            "Phone clipboard. op is read, write, or clear. write takes exactly one of text, html, uri, or intent, plus label and ClipDescription extras. read returns the primary clip fields; when Android 10+ hides another app's clip content the result carries restricted with the platform reason instead of a fake empty."
+        }
+        "android_sensor" => {
+            "SensorManager. op is list, read, stream_start, stream_stop, or stream_status. list returns every Sensor with its public fields and string type names. read selects by sensor (string_type or name substring) or types and samples a window_ms window (default 1000), returning each SensorEvent. stream_start registers one sensor with sampling, max_report_latency_ms and wake_up, returns an id, and window events land under device-captures with path and sha256. Two streams per agent; the same sensor held by another agent returns busy. Step and activity-recognition sensors need ACTIVITY_RECOGNITION."
+        }
+        "android_system_control" => {
+            "System controls an app API does not expose directly. op is volume, ringer_mode, dnd, torch, vibrate, brightness, or screen_state. volume: get/set/adjust over a stream with flags. ringer_mode and dnd writes need ACCESS_NOTIFICATION_POLICY; brightness needs WRITE_SETTINGS; the result says permission_required instead of failing silently. torch shares the camera lock with photo and video. screen_state is read-only except keep_screen_on, which the bridge holds as a timed PARTIAL_WAKE_LOCK (default 600000 ms) so a remote mistake cannot drain the battery and lose the node."
+        }
+        "android_intent" => {
+            "Explicit intents. op is launch, view, share, dial, sendto, chooser, or resolve. launch takes package_name or an explicit component. view opens a url or a work-dir path through a FileProvider grant. dial opens the dialer and never places the call. resolve lists candidate handlers without starting anything. Background activity launch may be blocked by Android 10+; when it is, the call returns pending_confirmation and posts a notification the user can tap, visible via status."
         }
         _ => "Android device tool",
     }
@@ -430,8 +450,8 @@ fn schema(name: &str) -> Value {
             "properties": {
                 "op": {
                     "type": "string",
-                    "enum": ["status", "screenshot", "snapshot", "tap", "long_press", "swipe", "drag", "gesture", "type", "node", "global"],
-                    "description": "status: accessibility and displays, no prompt. screenshot: JPEG of the display. snapshot: accessibility window tree. tap/long_press/swipe/drag/gesture: dispatchGesture. type: ACTION_SET_TEXT on the focused editable node or selector. node: AccessibilityNodeInfo.performAction. global: AccessibilityService.performGlobalAction. Default status."
+                    "enum": ["status", "screenshot", "snapshot", "tap", "long_press", "swipe", "drag", "gesture", "type", "node", "global", "record_start", "record_stop", "record_status"],
+                    "description": "status: accessibility and displays, no prompt. screenshot: JPEG of the display. snapshot: accessibility window tree. tap/long_press/swipe/drag/gesture: dispatchGesture. type: ACTION_SET_TEXT on the focused editable node or selector. node: AccessibilityNodeInfo.performAction. global: AccessibilityService.performGlobalAction. record_start/record_stop/record_status: MediaProjection screen recording to an MP4 under the work dir. Default status."
                 },
                 "x": { "type": "number", "description": "Screen X in pixels, or 0-1 when normalized is true." },
                 "y": { "type": "number", "description": "Screen Y in pixels, or 0-1 when normalized is true." },
@@ -461,6 +481,86 @@ fn schema(name: &str) -> Value {
                 "jpeg_quality": { "type": "integer", "description": "JPEG quality 1-100. Default 80." },
                 "output_path": { "type": "string", "description": "JPEG path under the agent work dir. Default device-captures/<id>.jpg." },
                 "wait_ms": { "type": "integer", "description": "Sleep after an action before the follow-up screenshot. Default 250, max 5000." },
+                "video_size": { "type": "array", "items": { "type": "integer" }, "description": "record_start only: [width, height]. Default the display scaled so the long edge is at most 1280." },
+                "frame_rate": { "type": "integer", "description": "record_start only. Default 15." },
+                "bit_rate": { "type": "integer", "description": "record_start only: video bits per second. Default 6000000." },
+                "max_duration_ms": { "type": "integer", "description": "record_start only: auto-stop at the deadline. Default 300000, hard cap 600000." },
+                "audio": { "type": "boolean", "description": "record_start only: capture projection audio. Default false; when it yields nothing the result carries audio_unavailable." },
+                "output": { "type": "string", "enum": ["inline", "file"] }
+            }
+        }),
+        "android_clipboard" => json!({
+            "type": "object",
+            "properties": {
+                "op": { "type": "string", "enum": ["read", "write", "clear"], "description": "Default read." },
+                "text": { "type": "string", "description": "write: ClipData.newPlainText." },
+                "html": { "type": "object", "properties": { "html": { "type": "string" }, "text": { "type": "string", "description": "Fallback plain text." } }, "description": "write: ClipData.newHtmlText." },
+                "uri": { "type": "object", "properties": { "uri": { "type": "string" }, "mime_type": { "type": "string" } }, "description": "write: ClipData.newUri." },
+                "intent": { "type": "object", "description": "write: ClipData.newIntent." },
+                "label": { "type": "string", "description": "write only. Default acowork." },
+                "description": { "type": "object", "additionalProperties": { "type": ["string", "integer", "boolean"] }, "description": "write only: ClipDescription extras passed through." },
+                "output": { "type": "string", "enum": ["inline", "file"] }
+            }
+        }),
+        "android_sensor" => json!({
+            "type": "object",
+            "properties": {
+                "op": { "type": "string", "enum": ["list", "read", "stream_start", "stream_stop", "stream_status"], "description": "Default list." },
+                "sensor": { "type": "string", "description": "read and stream_start: string_type from list, or a name substring." },
+                "types": { "type": "array", "items": { "type": "string" }, "description": "read only: sample several sensors in one window." },
+                "window_ms": { "type": "integer", "description": "read: sampling window. Default 1000, max 30000." },
+                "sampling": { "type": "string", "enum": ["normal", "ui", "game", "fastest"], "description": "stream_start: SENSOR_DELAY_*. Default normal." },
+                "max_report_latency_ms": { "type": "integer", "description": "stream_start: reported batching latency. Default 0." },
+                "wake_up": { "type": "boolean", "description": "stream_start: prefer the wake-up variant of the sensor. Default false." },
+                "id": { "type": "string", "description": "stream_stop and stream_status: the id returned by stream_start." },
+                "output": { "type": "string", "enum": ["inline", "file"] }
+            }
+        }),
+        "android_system_control" => json!({
+            "type": "object",
+            "properties": {
+                "op": { "type": "string", "enum": ["volume", "ringer_mode", "dnd", "torch", "vibrate", "brightness", "screen_state"] },
+                "mode": { "type": "string", "enum": ["get", "set", "adjust"], "description": "volume only. Default get." },
+                "stream": { "type": "string", "enum": ["music", "ring", "alarm", "notification", "call", "system"], "description": "volume only. Default music." },
+                "level": { "type": "integer", "description": "volume set: absolute index, clamped to the stream range." },
+                "adjust": { "type": "string", "enum": ["raise", "lower", "same"], "description": "volume adjust." },
+                "flags": { "type": "array", "items": { "type": "string", "enum": ["show_ui", "allow_ringer_affect_speaker", "play_sound"] }, "description": "volume: AudioManager flag names." },
+                "ringer": { "type": "string", "enum": ["normal", "vibrate", "silent"], "description": "ringer_mode: absent reads, present writes (needs ACCESS_NOTIFICATION_POLICY)." },
+                "filter": { "type": "string", "enum": ["all", "priority", "alarms", "none"], "description": "dnd: absent reads, present writes (needs ACCESS_NOTIFICATION_POLICY)." },
+                "camera_id": { "type": "string", "description": "torch: CameraManager id. Default the first back-facing camera." },
+                "on": { "type": "boolean", "description": "torch." },
+                "effect": { "type": "string", "enum": ["tick", "click", "double_click", "heavy_click", "light_click", "splash", "vibrate"], "description": "vibrate: one-shot VibrationEffect (API 29+)." },
+                "pattern": { "type": "object", "properties": { "timings_ms": { "type": "array", "items": { "type": "integer" } }, "repeat": { "type": "integer", "description": "-1 for no repeat." } }, "description": "vibrate: waveform pattern." },
+                "duration_ms": { "type": "integer", "description": "vibrate: simple duration when effect and pattern are absent." },
+                "attributes": { "type": "object", "properties": { "usage": { "type": "string" }, "content_type": { "type": "string" } }, "description": "vibrate: VibrationAttributes on API 31+, AudioAttributes below." },
+                "value": { "type": "integer", "description": "brightness set: SCREEN_BRIGHTNESS in the system range 1-255 (needs WRITE_SETTINGS)." },
+                "brightness_mode": { "type": "string", "enum": ["auto", "manual"], "description": "brightness: SCREEN_BRIGHTNESS_MODE." },
+                "keep_screen_on": { "type": "boolean", "description": "screen_state: absent reads, present writes the bridge-held timed PARTIAL_WAKE_LOCK." },
+                "keep_screen_on_timeout_ms": { "type": "integer", "description": "screen_state: auto-release the wake lock. Default 600000." },
+                "output": { "type": "string", "enum": ["inline", "file"] }
+            }
+        }),
+        "android_intent" => json!({
+            "type": "object",
+            "properties": {
+                "op": { "type": "string", "enum": ["launch", "view", "share", "dial", "sendto", "chooser", "resolve"], "description": "Default launch." },
+                "package_name": { "type": "string", "description": "launch: resolves the LAUNCHER intent; view/share: restricts the handler." },
+                "component": { "type": "string", "description": "launch: explicit package/activity, like com.acme/.Main." },
+                "url": { "type": "string", "description": "view: http/https or a deep link." },
+                "path": { "type": "string", "description": "view and share: a file under the agent work dir, converted to content:// through the FileProvider." },
+                "mime": { "type": "string", "description": "view and share: explicit MIME type." },
+                "text": { "type": "string", "description": "share: EXTRA_TEXT; sendto: message body." },
+                "subject": { "type": "string", "description": "share: EXTRA_SUBJECT; sendto: subject." },
+                "title": { "type": "string", "description": "share: EXTRA_TITLE; chooser: chooser title." },
+                "phone_number": { "type": "string", "description": "dial: opens the dialer, never places the call." },
+                "uri": { "type": "string", "description": "sendto: mailto: or smsto: URI." },
+                "intent": { "type": "object", "description": "chooser: the wrapped intent, same action/data_uri/type/mime/extras fields." },
+                "action": { "type": "string", "description": "explicit Intent action for launch/view when no shorthand applies." },
+                "categories": { "type": "array", "items": { "type": "string" } },
+                "flags": { "type": "array", "items": { "type": "string" }, "description": "public Intent flag names: FLAG_ACTIVITY_NEW_TASK, FLAG_ACTIVITY_CLEAR_TOP, FLAG_GRANT_READ_URI_PERMISSION..." },
+                "extras": { "type": "object", "additionalProperties": { "type": ["string", "integer", "number", "boolean"] }, "description": "putExtra per key; the value type is inferred." },
+                "request_code": { "type": "integer", "description": "startActivityForResult semantics; the bridge collects the result, visible in the next status." },
+                "limit": { "type": "integer", "description": "resolve only: candidate cap. Default 20." },
                 "output": { "type": "string", "enum": ["inline", "file"] }
             }
         }),
@@ -473,14 +573,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn eight_tools_and_each_schema_names_itself() {
+    fn every_registered_tool_carries_a_real_schema() {
         let built = tools();
-        assert_eq!(built.len(), 9);
+        assert_eq!(built.len(), device::TOOL_NAMES.len());
         for tool in built {
             let spec = tool.spec();
             assert!(device::TOOL_NAMES.contains(&spec.name.as_str()));
             assert!(spec.description.len() > 40);
             assert_eq!(spec.input_schema["type"], "object");
+            assert!(
+                spec.input_schema["properties"]
+                    .as_object()
+                    .is_some_and(|p| !p.is_empty()),
+                "{} has an empty schema (description/schema match arm missing)",
+                spec.name
+            );
         }
     }
 
