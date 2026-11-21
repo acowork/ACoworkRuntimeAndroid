@@ -2,7 +2,7 @@
 
 - **状态**：已实现。桥、九个工具（含 `android_use`）、权限入口和前台服务类型都在代码里。真机步骤见 `apps/android/DEVICE_SMOKE.md`。
 - **日期**：2026-11-19
-- **相关**：[ADR-AND-001](../../adr/zh/ADR-AND-001-android-host-profiles-and-execution-backend.md)、[ADR-AND-003](../../adr/zh/ADR-AND-003-independent-engine-and-spawn-contract.md)
+- **相关**：[ADR-AND-001](../../adr/zh/ADR-AND-001-android-host-profiles-and-execution-backend.md)、[ADR-AND-003](../../adr/zh/ADR-AND-003-independent-engine-and-spawn-contract.md)、[v2 远程操控工具集](android-remote-control-tools.md)（本文档定稿后的扩展提案：+11 工具、`android_use` 录屏、`android_device_status` 新段）
 - **目的**：让装在手机上的 agent 使用 App 进程里已经能申请到的硬件能力（拍照、录像、录音、播放、BLE、USB HID），以及无障碍 + 投屏授权下的屏幕观察/点击（`android_use`，对标 PC computer-use）。这些能力走一组只在本 App 注册的内置工具，安装后默认开启。工具的参数按公开 Android SDK 留全，用法由以后的 skill 来写。
 
 ---
