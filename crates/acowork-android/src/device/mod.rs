@@ -41,6 +41,10 @@ pub const TOOL_NAMES: &[&str] = &[
     "android_location",
     "android_speech",
     "android_notification",
+    "android_app_package",
+    "android_message",
+    "android_contacts",
+    "android_calendar",
 ];
 
 /// One tool call from the engine.
@@ -317,7 +321,7 @@ mod tests {
 
     #[test]
     fn tool_name_list_matches_the_design() {
-        assert_eq!(TOOL_NAMES.len(), 16);
+        assert_eq!(TOOL_NAMES.len(), 20);
         assert!(TOOL_NAMES.contains(&"android_usb_hid"));
         assert!(TOOL_NAMES.contains(&"android_device_status"));
         assert!(TOOL_NAMES.contains(&"android_use"));
@@ -325,6 +329,10 @@ mod tests {
         assert!(TOOL_NAMES.contains(&"android_location"));
         assert!(TOOL_NAMES.contains(&"android_speech"));
         assert!(TOOL_NAMES.contains(&"android_notification"));
+        assert!(TOOL_NAMES.contains(&"android_app_package"));
+        assert!(TOOL_NAMES.contains(&"android_message"));
+        assert!(TOOL_NAMES.contains(&"android_contacts"));
+        assert!(TOOL_NAMES.contains(&"android_calendar"));
         assert!(TOOL_NAMES.contains(&"android_sensor"));
         assert!(TOOL_NAMES.contains(&"android_system_control"));
         assert!(TOOL_NAMES.contains(&"android_intent"));

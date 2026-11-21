@@ -136,7 +136,8 @@
 
 - `query`：`filter`（名字/号码/邮箱子串）、`account`（`account_name`+`account_type`）、`limit`（缺省 50）。每项：`contact_id`、`display_name`、`photo_uri`、`starred`、`favorite`、phones（type/label/number）、emails、postals（结构化地址全字段）、organizations、groups。
 - `get`：`contact_id`，全 RawContacts 视图。
-- `add`/`update`/`delete`：`contact_id` / `raw_contact_id` + 结构化字段，`ContactsContract` 公开列名。写操作逐条审计（id + 动作，不记内容）。
+- `add`/`update`/`delete`：`contact_id` / `raw_contact_id` + 结构化字段，`ContactsContract` 公开列名。写操作逐条审计（id + 动作，不记内容）。`delete` 按 `contact_id` 删除其全部 RawContacts——`delete(Contacts.CONTENT_URI)` 在真机 provider 上返回 0（Contacts 表是聚合视图，不可直接删）。
+- 实现陷阱（真机验证）：列表投影必须同时带 `Data.CONTACT_ID` 和 `Contacts.DISPLAY_NAME`——只投 CONTACT_ID 时 join 行不含名字列，读回全为空壳；`filter` 走 `Data.CONTACTS_DISPLAY_NAME`（Data 联接表真实列），裸 `DISPLAY_NAME` 不在 Data 表上会抛 Invalid column。
 - 权限：`READ_CONTACTS`、`WRITE_CONTACTS`。
 
 ### 3.11 `android_calendar` — 日历

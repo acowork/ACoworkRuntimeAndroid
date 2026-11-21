@@ -504,6 +504,11 @@ object DevicePermissions {
         // android_location is a first-class tool: ask once at onboarding.
         names.add(Manifest.permission.ACCESS_FINE_LOCATION)
         names.add(Manifest.permission.ACCESS_COARSE_LOCATION)
+        names.add(Manifest.permission.SEND_SMS)
+        names.add(Manifest.permission.READ_CONTACTS)
+        names.add(Manifest.permission.WRITE_CONTACTS)
+        names.add(Manifest.permission.READ_CALENDAR)
+        names.add(Manifest.permission.WRITE_CALENDAR)
         if (Build.VERSION.SDK_INT >= 29) names.add(Manifest.permission.ACTIVITY_RECOGNITION)
         return names
     }

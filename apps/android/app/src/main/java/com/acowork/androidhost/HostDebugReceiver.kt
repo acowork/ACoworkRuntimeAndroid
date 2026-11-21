@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.util.Log
+import java.io.File
 
 /**
  * adb smoke (LAN path — no USB tunnels):
@@ -155,6 +156,18 @@ class HostDebugReceiver : BroadcastReceiver() {
             return """{"ok":false,"error_code":"invalid_argument","error":"--es args is not JSON"}"""
         }
         val work = context.filesDir.resolve("acowork").absolutePath
-        return DeviceBridge.route(tool, args, work, "adb-smoke").toString()
+        // Route through the socket dispatch so the audit trail — which lives
+        // in dispatch() — is exercised by adb smoke too. The token file is
+        // the same one the engine reads.
+        val token = runCatching {
+            File(work, "device-bridge.token").readText().trim()
+        }.getOrDefault("")
+        val req = org.json.JSONObject()
+            .put("token", token)
+            .put("tool", tool)
+            .put("args", args)
+            .put("work_dir", work)
+            .put("agent_id", "adb-smoke")
+        return DeviceBridge.dispatch(req.toString()).toString()
     }
 }

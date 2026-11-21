@@ -140,6 +140,7 @@ class MainActivity : AppCompatActivity() {
         if (screen == "write_settings") openSpecialSettings(Settings.ACTION_MANAGE_WRITE_SETTINGS, "package:$packageName")
         if (screen == "dnd_policy") openSpecialSettings(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS, null)
         if (screen == "notification_access") openSpecialSettings(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS, null)
+        if (screen == "install_packages") openSpecialSettings(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, "package:$packageName")
     }
 
     /** Some OEM builds ship these settings screens without a resolvable activity. */

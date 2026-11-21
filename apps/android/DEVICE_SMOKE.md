@@ -126,6 +126,29 @@ listener enabled (manual toggle in Settings > Notification access). Manifest now
 `<queries>` for RECOGNIZE_SPEECH and TTS_SERVICE — without it those enumerations return
 empty on API 30+ devices.
 
+### Batch 3: app_package / message / contacts / calendar (2026-11-22, same device)
+
+`pm grant` stood in for SMS/contacts/calendar runtime prompts. Verified: app_package
+list (18 user apps, full fields incl. install_source and split state) and info
+(min/target SDK, permission table, signature SHA-256); message status (grant state +
+default-sms-app) and send (multi-part divide, `sent_state: sent` via the sent
+PendingIntent collected in-bridge, `status` reads the receipt back by id); contacts
+query with real names (the projection must carry `Data.CONTACT_ID` **and**
+`Contacts.DISPLAY_NAME` — a CONTACT_ID-only projection returned empty shells),
+filter hit, add→get→delete round trip. Deleting via
+`delete(Contacts.CONTENT_URI)` answers 0 on this provider — delete now removes the
+contact's raw contacts and reports `deleted_raw_contacts`; calendar add (with a 15-min
+reminder), query (joins reminders/attendees sub-tables), delete (`deleted: 1`).
+
+Audit masking verified end to end: `device-audit.jsonl` records `body`/`display_name`/
+`phones` as `<omitted>` while keeping ids, recipients and counts. The adb smoke entry
+now goes through `DeviceBridge.dispatch` (token read from `device-bridge.token`), so
+what adb exercises is the same path — audit included — that the engine takes.
+
+Not exercisable on this device: install/uninstall confirmation UI (`can_request_installs`
+false without the special-access toggle; the commit-intent flow needs a human tap),
+delivery receipts (dual-SIM EMUI answered `delivery_state: not_requested` honestly).
+
 ## Agents → 详情页（会话历史）
 
 一级页点任意 agent 进入二级页，页面只读，数据来自 `{filesDir}/acowork/agents/{instanceId}/memory/private.sqlite`

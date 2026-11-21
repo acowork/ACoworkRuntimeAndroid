@@ -201,7 +201,7 @@ object DeviceBridge {
         out.flush()
     }
 
-    private fun dispatch(line: String): JSONObject {
+    internal fun dispatch(line: String): JSONObject {
         val req = try {
             JSONObject(line)
         } catch (_: Throwable) {
@@ -242,6 +242,10 @@ object DeviceBridge {
                 "android_location" -> LocationHandler.handle(appContext, workDir, args, agent)
                 "android_speech" -> SpeechHandler.handle(appContext, workDir, args, agent)
                 "android_notification" -> NotificationHandler.handle(appContext, workDir, args, agent)
+                "android_app_package" -> AppPackageHandler.handle(appContext, workDir, args, agent)
+                "android_message" -> MessageHandler.handle(appContext, workDir, args, agent)
+                "android_contacts" -> ContactsHandler.handle(appContext, workDir, args, agent)
+                "android_calendar" -> CalendarHandler.handle(appContext, workDir, args, agent)
                 else -> DeviceJson.err("invalid_argument", "unknown device tool $tool")
             }
         } catch (t: DeviceBusyException) {
@@ -270,7 +274,7 @@ object DeviceBridge {
     private fun audit(home: File?, agent: String, tool: String, args: JSONObject, result: JSONObject) {
         if (home == null) return
         val safeArgs = JSONObject(args.toString())
-        strip(safeArgs)
+        strip(safeArgs, tool)
         val line = JSONObject()
             .put("time_ms", System.currentTimeMillis())
             .put("agent", agent)
@@ -287,14 +291,22 @@ object DeviceBridge {
         }
     }
 
-    private fun strip(o: JSONObject) {
-        val drop = listOf("value_hex", "data_hex", "advertising_data", "manufacturer_data", "service_data")
+    /** Content fields the audit trail keeps as ids/counts only (design 3.9/3.10/3.11). */
+    private val contentFields = mapOf(
+        "android_message" to listOf("body"),
+        "android_contacts" to listOf("display_name", "phones", "emails", "postals", "organizations"),
+        "android_calendar" to listOf("title", "description", "location", "rrule", "attendees", "reminders"),
+    )
+
+    private fun strip(o: JSONObject, tool: String) {
+        val drop = mutableListOf("value_hex", "data_hex", "advertising_data", "manufacturer_data", "service_data")
+        drop += contentFields[tool] ?: emptyList()
         for (key in drop) if (o.has(key)) o.put(key, "<omitted>")
         val keys = o.keys()
         while (keys.hasNext()) {
             val key = keys.next()
             val child = o.optJSONObject(key) ?: continue
-            strip(child)
+            strip(child, tool)
         }
     }
 

@@ -258,6 +258,18 @@ fn description(name: &str) -> &'static str {
         "android_notification" => {
             "Active notifications via NotificationListenerService. op is status, list or dismiss. status reports whether the listener is enabled and guides the user to the system settings page when it is not. list returns the posted notifications with package, title, text and actions. dismiss clears by key or by package. This tool never posts notifications: the remote user's channel is the chat, not the phone's shade."
         }
+        "android_app_package" => {
+            "App and package management. op is list, info, install, uninstall or status. list filters all, system, user, enabled or launchable and matches package or label; each entry carries version, enabled state, install source and signature digest. info adds permissions, sdk levels and splits. install takes source_path, an APK already in the work dir (download it with http_request first), opens a PackageInstaller session and answers pending_confirmation with a session_id at once: a human must tap the system dialog on the phone, then status polls the outcome. uninstall is the same state machine through ACTION_DELETE. status answers install and confirmation states without ever opening dialogs."
+        }
+        "android_message" => {
+            "Direct SMS sending. op is status or send. status reports SEND_SMS grant and whether this app is the default sms app. send takes to (numbers) and body, splits long messages automatically and collects the sent and delivery receipts for status. Reading SMS is deliberately not offered: use android_use to observe the messaging app screen instead."
+        }
+        "android_contacts" => {
+            "Contacts provider. op is query, get, add, update or delete. query filters by name, number or email substring and can scope to one account; entries carry display name, phones, emails, postal addresses, organizations and groups with their ids. get returns one contact with its raw contacts. add, update and delete take the structured ids and are audited by id and action, never by content."
+        }
+        "android_calendar" => {
+            "Calendar provider. op is list_calendars, query, add, update or delete. list_calendars shows calendars with account, visibility, timezone and sync state. query takes calendar_id, from and to in epoch milliseconds and returns events with title, location, start and end, all_day, recurrence, attendees and reminders. add, update and delete pass the public Events columns through, including the attendees and reminders sub-tables."
+        }
         _ => "Android device tool",
     }
 }
@@ -620,6 +632,68 @@ fn schema(name: &str) -> Value {
                 "packages": { "type": "array", "items": { "type": "string" }, "description": "dismiss: clear every notification from these packages. list: filter." },
                 "include_ongoing": { "type": "boolean", "description": "list: include ongoing notifications. Default true." },
                 "limit": { "type": "integer", "description": "list: cap. Default 50." }
+            }
+        }),
+        "android_app_package" => json!({
+            "type": "object",
+            "properties": {
+                "op": { "type": "string", "enum": ["list", "info", "install", "uninstall", "status"], "description": "Default list." },
+                "filter": { "type": "string", "enum": ["all", "system", "user", "enabled", "launchable"], "description": "list: default user." },
+                "query": { "type": "string", "description": "list: substring over package name and label." },
+                "package_name": { "type": "string", "description": "info, uninstall and status." },
+                "source_path": { "type": "string", "description": "install: APK path inside the work dir." },
+                "session_id": { "type": "integer", "description": "status: the id install returned." },
+                "flags": { "type": "array", "items": { "type": "string", "enum": ["allow_downgrade", "allow_test", "auto_delete_displayed_data", "all_users"] }, "description": "install: session flags." },
+                "limit": { "type": "integer", "description": "list: cap. Default 100." },
+                "output": { "type": "string", "enum": ["inline", "file"] }
+            }
+        }),
+        "android_message" => json!({
+            "type": "object",
+            "properties": {
+                "op": { "type": "string", "enum": ["status", "send"], "description": "Default status." },
+                "to": { "type": "array", "items": { "type": "string" }, "description": "send: destination numbers." },
+                "body": { "type": "string", "description": "send: message text; split automatically." },
+                "message_id": { "type": "string", "description": "status: a send回执 id; all recent when omitted." }
+            }
+        }),
+        "android_contacts" => json!({
+            "type": "object",
+            "properties": {
+                "op": { "type": "string", "enum": ["query", "get", "add", "update", "delete"], "description": "Default query." },
+                "filter": { "type": "string", "description": "query: substring over name, number or email." },
+                "account_name": { "type": "string" },
+                "account_type": { "type": "string" },
+                "contact_id": { "type": "string", "description": "get, update and delete." },
+                "raw_contact_id": { "type": "string", "description": "add and update target one raw contact." },
+                "display_name": { "type": "string", "description": "add and update." },
+                "phones": { "type": "array", "items": { "type": "object" }, "description": "add and update: objects with type, label and number." },
+                "emails": { "type": "array", "items": { "type": "object" } },
+                "postals": { "type": "array", "items": { "type": "object" } },
+                "organizations": { "type": "array", "items": { "type": "object" } },
+                "limit": { "type": "integer", "description": "query: cap. Default 50." },
+                "output": { "type": "string", "enum": ["inline", "file"] }
+            }
+        }),
+        "android_calendar" => json!({
+            "type": "object",
+            "properties": {
+                "op": { "type": "string", "enum": ["list_calendars", "query", "add", "update", "delete"], "description": "Default list_calendars." },
+                "calendar_id": { "type": "string", "description": "query and add." },
+                "event_id": { "type": "string", "description": "update and delete." },
+                "from": { "type": "integer", "description": "query: epoch ms window start." },
+                "to": { "type": "integer", "description": "query: epoch ms window end." },
+                "title": { "type": "string", "description": "add and update." },
+                "description": { "type": "string" },
+                "location": { "type": "string" },
+                "start_ms": { "type": "integer", "description": "add and update: epoch ms." },
+                "end_ms": { "type": "integer" },
+                "all_day": { "type": "boolean" },
+                "rrule": { "type": "string", "description": "recurrence rule, iCalendar FREQ syntax." },
+                "attendees": { "type": "array", "items": { "type": "object" }, "description": "add and update: attendee sub-table." },
+                "reminders": { "type": "array", "items": { "type": "object" }, "description": "add and update: minutes before, method." },
+                "limit": { "type": "integer", "description": "query: cap. Default 50." },
+                "output": { "type": "string", "enum": ["inline", "file"] }
             }
         }),
         _ => json!({"type": "object"}),
