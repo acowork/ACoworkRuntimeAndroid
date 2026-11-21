@@ -76,12 +76,10 @@ pub fn load_package(package_path: &Path) -> Result<LoadedPackage, PackageLoadErr
 }
 
 fn extract_zip_package(zip_path: &Path) -> Result<PathBuf, PackageLoadError> {
-    let file = fs::File::open(zip_path).map_err(|e| {
-        PackageLoadError::Package(format!("Failed to open ZIP file: {e}"))
-    })?;
-    let mut archive = zip::ZipArchive::new(file).map_err(|e| {
-        PackageLoadError::Package(format!("Failed to read ZIP archive: {e}"))
-    })?;
+    let file = fs::File::open(zip_path)
+        .map_err(|e| PackageLoadError::Package(format!("Failed to open ZIP file: {e}")))?;
+    let mut archive = zip::ZipArchive::new(file)
+        .map_err(|e| PackageLoadError::Package(format!("Failed to read ZIP archive: {e}")))?;
 
     let zip_stem = zip_path
         .file_stem()
@@ -90,38 +88,33 @@ fn extract_zip_package(zip_path: &Path) -> Result<PathBuf, PackageLoadError> {
     let extract_dir = std::env::temp_dir().join(format!("acowork-android-agent-{zip_stem}"));
 
     if extract_dir.exists() {
-        fs::remove_dir_all(&extract_dir).map_err(|e| {
-            PackageLoadError::Package(format!("Failed to clean extract dir: {e}"))
-        })?;
+        fs::remove_dir_all(&extract_dir)
+            .map_err(|e| PackageLoadError::Package(format!("Failed to clean extract dir: {e}")))?;
     }
-    fs::create_dir_all(&extract_dir).map_err(|e| {
-        PackageLoadError::Package(format!("Failed to create extract dir: {e}"))
-    })?;
+    fs::create_dir_all(&extract_dir)
+        .map_err(|e| PackageLoadError::Package(format!("Failed to create extract dir: {e}")))?;
 
     for i in 0..archive.len() {
-        let mut entry = archive.by_index(i).map_err(|e| {
-            PackageLoadError::Package(format!("Failed to read ZIP entry {i}: {e}"))
-        })?;
+        let mut entry = archive
+            .by_index(i)
+            .map_err(|e| PackageLoadError::Package(format!("Failed to read ZIP entry {i}: {e}")))?;
         let out_path = match entry.enclosed_name() {
             Some(path) => extract_dir.join(path),
             None => continue,
         };
         if entry.is_dir() {
-            fs::create_dir_all(&out_path).map_err(|e| {
-                PackageLoadError::Package(format!("Failed to create dir: {e}"))
-            })?;
+            fs::create_dir_all(&out_path)
+                .map_err(|e| PackageLoadError::Package(format!("Failed to create dir: {e}")))?;
         } else {
             if let Some(parent) = out_path.parent() {
                 fs::create_dir_all(parent).map_err(|e| {
                     PackageLoadError::Package(format!("Failed to create parent dir: {e}"))
                 })?;
             }
-            let mut outfile = fs::File::create(&out_path).map_err(|e| {
-                PackageLoadError::Package(format!("Failed to create file: {e}"))
-            })?;
-            std::io::copy(&mut entry, &mut outfile).map_err(|e| {
-                PackageLoadError::Package(format!("Failed to extract file: {e}"))
-            })?;
+            let mut outfile = fs::File::create(&out_path)
+                .map_err(|e| PackageLoadError::Package(format!("Failed to create file: {e}")))?;
+            std::io::copy(&mut entry, &mut outfile)
+                .map_err(|e| PackageLoadError::Package(format!("Failed to extract file: {e}")))?;
         }
     }
     Ok(extract_dir)
@@ -134,9 +127,8 @@ fn load_manifest(package_dir: &Path) -> Result<ManifestSummary, PackageLoadError
             "manifest.toml not found in package".into(),
         ));
     }
-    let toml_str = fs::read_to_string(&manifest_path).map_err(|e| {
-        PackageLoadError::Package(format!("Failed to read manifest.toml: {e}"))
-    })?;
+    let toml_str = fs::read_to_string(&manifest_path)
+        .map_err(|e| PackageLoadError::Package(format!("Failed to read manifest.toml: {e}")))?;
     ManifestSummary::from_toml(&toml_str).map_err(|e| PackageLoadError::Package(e.to_string()))
 }
 
@@ -241,10 +233,10 @@ description = "A test agent"
     #[test]
     fn load_from_zip() {
         let dir = create_test_package_dir();
-        let zip_path = dir.parent().unwrap().join(format!(
-            "acowork-android-zip-{}.agent",
-            std::process::id()
-        ));
+        let zip_path = dir
+            .parent()
+            .unwrap()
+            .join(format!("acowork-android-zip-{}.agent", std::process::id()));
         {
             let file = fs::File::create(&zip_path).unwrap();
             let mut zip = zip::ZipWriter::new(file);

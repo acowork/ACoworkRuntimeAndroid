@@ -683,10 +683,8 @@ mod tests {
     static HOME_LOCK: Mutex<()> = Mutex::new(());
 
     fn rename_state(tag: &str, node_name: &str) -> (ProxyState, Arc<Notify>, PathBuf) {
-        let home = std::env::temp_dir().join(format!(
-            "acowork-rename-{tag}-{}",
-            std::process::id()
-        ));
+        let home =
+            std::env::temp_dir().join(format!("acowork-rename-{tag}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&home);
         fs::create_dir_all(&home).unwrap();
         let identity = NodeIdentity {
@@ -741,8 +739,14 @@ mod tests {
         assert!(resp.starts_with("HTTP/1.1 400"), "{resp}");
         assert!(resp.contains("error"), "{resp}");
         assert_eq!(state.identity.read().await.node_name, "phone-1");
-        assert_eq!(NodeIdentity::load(&home).unwrap().unwrap().node_name, "phone-1");
-        assert!(!wait_notified(&republish).await, "a rejected rename announces nothing");
+        assert_eq!(
+            NodeIdentity::load(&home).unwrap().unwrap().node_name,
+            "phone-1"
+        );
+        assert!(
+            !wait_notified(&republish).await,
+            "a rejected rename announces nothing"
+        );
         let _ = fs::remove_dir_all(&home);
     }
 
@@ -764,17 +768,17 @@ mod tests {
         let (state, _republish, home) = rename_state("missing", "phone-1");
         let resp = handle_rename(&state, br#"{"node_name":"gpu-2"}"#).await;
         assert!(resp.starts_with("HTTP/1.1 400"), "{resp}");
-        assert_eq!(NodeIdentity::load(&home).unwrap().unwrap().node_name, "phone-1");
+        assert_eq!(
+            NodeIdentity::load(&home).unwrap().unwrap().node_name,
+            "phone-1"
+        );
         let _ = fs::remove_dir_all(&home);
     }
 
     #[test]
     fn root_entries_include_home() {
         let _guard = HOME_LOCK.lock().unwrap();
-        let dir = std::env::temp_dir().join(format!(
-            "acowork-fs-browse-{}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("acowork-fs-browse-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("marker.txt"), b"x").unwrap();

@@ -16,7 +16,9 @@ pub mod proxy;
 pub mod tags;
 pub mod topics;
 
-pub use control::{ControlCtx, handle_control, refresh_info, set_node_home, start_agent, sync_ports_from_table};
+pub use control::{
+    ControlCtx, handle_control, refresh_info, set_node_home, start_agent, sync_ports_from_table,
+};
 pub use engine::{EngineError, EngineSpec, RuntimeLaunch};
 pub use enroll::{EnrollError, EnrollRequest, GatewayReachability, check_gateway_http};
 pub use identity::{EnrollmentState, IdentityError, JoinPlan, NodeIdentity};

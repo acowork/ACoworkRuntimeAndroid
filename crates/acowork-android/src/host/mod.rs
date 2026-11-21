@@ -123,7 +123,6 @@ pub use probe::{
     ProbeRunner, SPOT_CHECK_APPLETS, all_commands, parse_spot_checks, run_probe,
 };
 pub use profile::{HostCapabilitySummary, HostProfile, HostProfileName, ShellPaths};
-pub use session_flag::{dangerous_mode, decide_exec, exec_allowed, set_dangerous_mode};
 pub use rollback::{
     Capture, FilePreState, PackagePreState, Plan, PreState, RestoreReport, ReversibleBackend,
     RollbackLedger, SNAPSHOT_BUDGET_BYTES, SNAPSHOT_CHUNK_BYTES, SNAPSHOT_STAGING_DIR,
@@ -134,6 +133,7 @@ pub use script::{
     Identity, PreparedScript, ScriptError, extract_identity, is_valid_env_key, next_nonce,
     nonce_of, prepare, quote_posix,
 };
+pub use session_flag::{dangerous_mode, decide_exec, exec_allowed, set_dangerous_mode};
 pub use spawn::{
     DynamicSpawnRunner, ProcessSpawnRunner, RawOutput, ScriptedSpawnRunner, SpawnError,
     SpawnInvocation, SpawnRunner, scripted_output,

@@ -329,21 +329,43 @@ mod tests {
     fn normalize_name_maps_what_a_human_typed_onto_the_slug_rules() {
         // The phone's name field has no error surface, so a capitalised name
         // used to look like "the input is ignored".
-        assert_eq!(NodeIdentity::normalize_name("Mate10").as_deref(), Some("mate10"));
+        assert_eq!(
+            NodeIdentity::normalize_name("Mate10").as_deref(),
+            Some("mate10")
+        );
         assert_eq!(
             NodeIdentity::normalize_name("My Phone").as_deref(),
             Some("my-phone"),
             "spaces are word separators, not invalid input"
         );
-        assert_eq!(NodeIdentity::normalize_name("  gpu--2  ").as_deref(), Some("gpu-2"));
+        assert_eq!(
+            NodeIdentity::normalize_name("  gpu--2  ").as_deref(),
+            Some("gpu-2")
+        );
     }
 
     #[test]
     fn normalize_name_refuses_what_it_cannot_salvage() {
-        assert_eq!(NodeIdentity::normalize_name("我的手机"), None, "no slug characters at all");
-        assert_eq!(NodeIdentity::normalize_name("a"), None, "shorter than the 2-char minimum");
-        assert_eq!(NodeIdentity::normalize_name("LOCAL"), None, "reserved word stays reserved");
-        assert_eq!(NodeIdentity::normalize_name(&"x".repeat(40)), None, "never truncate silently");
+        assert_eq!(
+            NodeIdentity::normalize_name("我的手机"),
+            None,
+            "no slug characters at all"
+        );
+        assert_eq!(
+            NodeIdentity::normalize_name("a"),
+            None,
+            "shorter than the 2-char minimum"
+        );
+        assert_eq!(
+            NodeIdentity::normalize_name("LOCAL"),
+            None,
+            "reserved word stays reserved"
+        );
+        assert_eq!(
+            NodeIdentity::normalize_name(&"x".repeat(40)),
+            None,
+            "never truncate silently"
+        );
         assert_eq!(NodeIdentity::normalize_name("   "), None);
     }
 
@@ -359,10 +381,19 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let mut id = NodeIdentity::load_or_create(&dir, Some("phone-1"), None).unwrap();
-        assert!(matches!(id.set_name(&dir, "Mate10"), Err(IdentityError::Invalid(_))));
-        assert_eq!(id.node_name, "phone-1", "a rejected rename leaves the name alone");
+        assert!(matches!(
+            id.set_name(&dir, "Mate10"),
+            Err(IdentityError::Invalid(_))
+        ));
+        assert_eq!(
+            id.node_name, "phone-1",
+            "a rejected rename leaves the name alone"
+        );
         assert!(id.set_name(&dir, "mate10").unwrap());
-        assert_eq!(NodeIdentity::load(&dir).unwrap().unwrap().node_name, "mate10");
+        assert_eq!(
+            NodeIdentity::load(&dir).unwrap().unwrap().node_name,
+            "mate10"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -383,10 +414,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    fn enrolled(
-        node_token: Option<&str>,
-        enrolled_with: Option<&str>,
-    ) -> NodeIdentity {
+    fn enrolled(node_token: Option<&str>, enrolled_with: Option<&str>) -> NodeIdentity {
         NodeIdentity {
             node_id: "00000000-0000-4000-8000-000000000001".into(),
             node_name: "phone-1".into(),
@@ -452,16 +480,12 @@ mod tests {
             now_secs()
         ));
         let _ = std::fs::remove_dir_all(&dir);
-        let mut id = NodeIdentity::load_or_create(&dir, Some("phone-1"), Some("127.0.0.1:19875"))
-            .unwrap();
-        id.mark_enrolled(
-            "127.0.0.1:19875",
-            Some("nd-1".into()),
-            Some("enr-1".into()),
-        );
+        let mut id =
+            NodeIdentity::load_or_create(&dir, Some("phone-1"), Some("127.0.0.1:19875")).unwrap();
+        id.mark_enrolled("127.0.0.1:19875", Some("nd-1".into()), Some("enr-1".into()));
         id.save(&dir).unwrap();
-        let back = NodeIdentity::load_or_create(&dir, Some("phone-1"), Some("127.0.0.1:19875"))
-            .unwrap();
+        let back =
+            NodeIdentity::load_or_create(&dir, Some("phone-1"), Some("127.0.0.1:19875")).unwrap();
         assert_eq!(back.node_token.as_deref(), Some("nd-1"));
         assert_eq!(
             back.enrolled_with.as_deref(),

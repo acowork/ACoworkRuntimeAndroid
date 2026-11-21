@@ -104,7 +104,8 @@ impl LocalHost {
         if let Some(out) = su_path_from_stat(command) {
             return Ok(out);
         }
-        self.probe_line_timed(&su_aware_line(command), timeout).await
+        self.probe_line_timed(&su_aware_line(command), timeout)
+            .await
     }
 
     async fn probe_line_timed(

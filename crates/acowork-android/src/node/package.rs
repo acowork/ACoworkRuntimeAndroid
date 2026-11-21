@@ -254,7 +254,6 @@ impl PackageInventory {
         self.install_local(home, agent_id, instance_id, &path, false)
     }
 
-
     /// If `agent_id` is already installed, return that record — rebinding the
     /// inventory key to `instance_id` when Gateway minted a fresh id.
     ///
@@ -417,10 +416,7 @@ fn install_from_directory(
     instance_id: &str,
 ) -> Result<(ManifestSummary, PathBuf), PackageError> {
     let toml_str = std::fs::read_to_string(src.join("manifest.toml")).map_err(|e| {
-        PackageError::Invalid(format!(
-            "manifest.toml missing in {}: {e}",
-            src.display()
-        ))
+        PackageError::Invalid(format!("manifest.toml missing in {}: {e}", src.display()))
     })?;
     let mut manifest = ManifestSummary::from_toml(&toml_str)?;
     if manifest.name.is_empty() {
@@ -493,9 +489,9 @@ fn install_from_agent_zip(
 fn extract_manifest(
     archive: &mut zip::ZipArchive<std::io::Cursor<Vec<u8>>>,
 ) -> Result<ManifestSummary, PackageError> {
-    let mut manifest_file = archive.by_name("manifest.toml").map_err(|e| {
-        PackageError::Invalid(format!("manifest.toml not found in package: {e}"))
-    })?;
+    let mut manifest_file = archive
+        .by_name("manifest.toml")
+        .map_err(|e| PackageError::Invalid(format!("manifest.toml not found in package: {e}")))?;
     let mut manifest_str = String::new();
     manifest_file
         .read_to_string(&mut manifest_str)
@@ -624,7 +620,13 @@ description = "demo"
 
         let mut inv = PackageInventory::default();
         let pkg = inv
-            .install_local(&home, "com.demo.weather", "inst-1", zip.to_str().unwrap(), false)
+            .install_local(
+                &home,
+                "com.demo.weather",
+                "inst-1",
+                zip.to_str().unwrap(),
+                false,
+            )
             .unwrap()
             .clone();
         assert_eq!(pkg.name, "Weather");

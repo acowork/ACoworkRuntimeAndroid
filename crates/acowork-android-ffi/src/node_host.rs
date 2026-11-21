@@ -128,20 +128,11 @@ pub fn start(rt: &tokio::runtime::Runtime, args: StartArgs) -> Result<String, St
     // task has dropped the session before opening another one. Clearing
     // the flag in `stop()` and spawning immediately left two poll tasks
     // kicking each other (broker: Duplicate client_id every 2s).
-    if state()
-        .lifecycle
-        .lock()
-        .map(|g| g.running)
-        .unwrap_or(false)
-    {
+    if state().lifecycle.lock().map(|g| g.running).unwrap_or(false) {
         signal_stop();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
         while std::time::Instant::now() < deadline {
-            let still = state()
-                .lifecycle
-                .lock()
-                .map(|g| g.running)
-                .unwrap_or(false);
+            let still = state().lifecycle.lock().map(|g| g.running).unwrap_or(false);
             if !still {
                 break;
             }
@@ -212,12 +203,9 @@ async fn run_loop(args: StartArgs, mut stop_rx: watch::Receiver<bool>) -> Result
     let gateway_host = host_of(&args.gateway_http);
     let gateway_mqtt = format!("{gateway_host}:{GATEWAY_MQTT_PORT}");
 
-    let mut identity = NodeIdentity::load_or_create(
-        &args.home,
-        args.node_name.as_deref(),
-        Some(&gateway_mqtt),
-    )
-    .map_err(|e| e.to_string())?;
+    let mut identity =
+        NodeIdentity::load_or_create(&args.home, args.node_name.as_deref(), Some(&gateway_mqtt))
+            .map_err(|e| e.to_string())?;
     // `load_or_create` only reads the name when it mints an identity; after
     // that the file owns it. The host UI prefills its name field from the live
     // identity, so a difference here is a deliberate edit made on the phone —
@@ -327,136 +315,136 @@ async fn run_loop(args: StartArgs, mut stop_rx: watch::Receiver<bool>) -> Result
     // Always `session.stop()` — an early `?` used to leave the poll task
     // running, and the next `start` opened a second `node:{id}` client.
     let outcome: Result<(), String> = async {
-    let mut packages = PackageInventory::load(&args.home).map_err(|e| e.to_string())?;
-    announce_with_enroll(
-        &session,
-        &identity,
-        tags.clone(),
-        &http_endpoint,
-        0,
-        &enroll_token,
-        enroll_now,
-    )
-    .await
-    .map_err(|e| e.to_string())?;
+        let mut packages = PackageInventory::load(&args.home).map_err(|e| e.to_string())?;
+        announce_with_enroll(
+            &session,
+            &identity,
+            tags.clone(),
+            &http_endpoint,
+            0,
+            &enroll_token,
+            enroll_now,
+        )
+        .await
+        .map_err(|e| e.to_string())?;
 
-    publish_inventory(&session, &identity.node_id, &packages).await;
+        publish_inventory(&session, &identity.node_id, &packages).await;
 
-    set_status(json!({
-        "ok": true,
-        "running": true,
-        "node_id": identity.node_id,
-        "node_name": identity.node_name,
-        "profile": profile.name.as_str(),
-        "su_granted": profile.su.got_root(),
-        "su_denied": profile.su.prompt_denied,
-        "caps": tags,
-        "http_endpoint": http_endpoint,
-        "packages": packages.agents.len(),
-        "engine": engine
-            .program
-            .as_ref()
-            .map(|p| p.display().to_string())
-            .unwrap_or_default(),
-    }));
+        set_status(json!({
+            "ok": true,
+            "running": true,
+            "node_id": identity.node_id,
+            "node_name": identity.node_name,
+            "profile": profile.name.as_str(),
+            "su_granted": profile.su.got_root(),
+            "su_denied": profile.su.prompt_denied,
+            "caps": tags,
+            "http_endpoint": http_endpoint,
+            "packages": packages.agents.len(),
+            "engine": engine
+                .program
+                .as_ref()
+                .map(|p| p.display().to_string())
+                .unwrap_or_default(),
+        }));
 
-    let mut table = ProcessTable::new(19901);
-    let mut live_token = connect_token;
-    loop {
-        tokio::select! {
-            _ = stop_rx.changed() => {
-                if *stop_rx.borrow() {
-                    break;
-                }
-            }
-            _ = session.bootstrap.recv() => {
-                if let Some(tok) = identity_cell.read().await.node_token.clone() {
-                    live_token = tok;
-                }
-                let id = identity_cell.read().await.clone();
-                let _ = announce(
-                    &session,
-                    &id,
-                    tags.clone(),
-                    &http_endpoint,
-                    table.running_count() as u32,
-                    &live_token,
-                ).await;
-                // Gateway inventory is rebuilt from retained InstalledAgentInfo.
-                // After MQTT flap / Gateway restart the broker may still hold
-                // retained messages, but an in-memory Gateway that missed them
-                // stays empty until we republish — which is why Desktop showed
-                // an empty agent list for already-installed packages.
-                publish_inventory(&session, &id.node_id, &packages).await;
-            }
-            _ = republish.notified() => {
-                // The proxy persisted a rename. Republish the retained `info`
-                // snapshot so the Gateway's registry carries the new name now
-                // instead of at the next heartbeat — and do NOT re-enroll:
-                // `enroll` is false, ownership was settled at enroll time.
-                let id = identity_cell.read().await.clone();
-                let _ = announce_with_enroll(
-                    &session,
-                    &id,
-                    tags.clone(),
-                    &http_endpoint,
-                    table.running_count() as u32,
-                    &live_token,
-                    false,
-                ).await;
-                tracing::info!(node_name = %id.node_name, "republished node info after rename");
-            }
-            msg = session.incoming.recv() => {
-                match msg {
-                    Some(pubmsg) => {
-                        if pubmsg.topic.ends_with("/enroll_result") {
-                            handle_enroll_result(
-                                &pubmsg,
-                                &mut session,
-                                &identity_cell,
-                                &args.home,
-                                &mut live_token,
-                                &http_endpoint,
-                                table.running_count() as u32,
-                                fresh_enrollment.clone(),
-                            ).await;
-                            continue;
-                        }
-                        let mut ctx = ControlCtx {
-                            session: &mut session,
-                            identity: &identity_cell,
-                            table: &mut table,
-                            ports: &ports,
-                            packages: &mut packages,
-                            engine: &engine,
-                            gateway_host: &gateway_host,
-                            root: &args.home,
-                            tags: &tags,
-                            http_endpoint: &http_endpoint,
-                            package: &args.package_name,
-                            dangerous_mode: acowork_android::host::dangerous_mode(),
-                        };
-                        handle_control(&pubmsg, &mut ctx).await;
-                        let snap = identity_cell.read().await;
-                        set_status(json!({
-                            "ok": true,
-                            "running": true,
-                            "node_id": snap.node_id,
-                            "node_name": snap.node_name,
-                            "http_endpoint": http_endpoint,
-                            "agent_count": table.running_count(),
-                            "packages": packages.agents.len(),
-                        }));
+        let mut table = ProcessTable::new(19901);
+        let mut live_token = connect_token;
+        loop {
+            tokio::select! {
+                _ = stop_rx.changed() => {
+                    if *stop_rx.borrow() {
+                        break;
                     }
-                    None => break,
+                }
+                _ = session.bootstrap.recv() => {
+                    if let Some(tok) = identity_cell.read().await.node_token.clone() {
+                        live_token = tok;
+                    }
+                    let id = identity_cell.read().await.clone();
+                    let _ = announce(
+                        &session,
+                        &id,
+                        tags.clone(),
+                        &http_endpoint,
+                        table.running_count() as u32,
+                        &live_token,
+                    ).await;
+                    // Gateway inventory is rebuilt from retained InstalledAgentInfo.
+                    // After MQTT flap / Gateway restart the broker may still hold
+                    // retained messages, but an in-memory Gateway that missed them
+                    // stays empty until we republish — which is why Desktop showed
+                    // an empty agent list for already-installed packages.
+                    publish_inventory(&session, &id.node_id, &packages).await;
+                }
+                _ = republish.notified() => {
+                    // The proxy persisted a rename. Republish the retained `info`
+                    // snapshot so the Gateway's registry carries the new name now
+                    // instead of at the next heartbeat — and do NOT re-enroll:
+                    // `enroll` is false, ownership was settled at enroll time.
+                    let id = identity_cell.read().await.clone();
+                    let _ = announce_with_enroll(
+                        &session,
+                        &id,
+                        tags.clone(),
+                        &http_endpoint,
+                        table.running_count() as u32,
+                        &live_token,
+                        false,
+                    ).await;
+                    tracing::info!(node_name = %id.node_name, "republished node info after rename");
+                }
+                msg = session.incoming.recv() => {
+                    match msg {
+                        Some(pubmsg) => {
+                            if pubmsg.topic.ends_with("/enroll_result") {
+                                handle_enroll_result(
+                                    &pubmsg,
+                                    &mut session,
+                                    &identity_cell,
+                                    &args.home,
+                                    &mut live_token,
+                                    &http_endpoint,
+                                    table.running_count() as u32,
+                                    fresh_enrollment.clone(),
+                                ).await;
+                                continue;
+                            }
+                            let mut ctx = ControlCtx {
+                                session: &mut session,
+                                identity: &identity_cell,
+                                table: &mut table,
+                                ports: &ports,
+                                packages: &mut packages,
+                                engine: &engine,
+                                gateway_host: &gateway_host,
+                                root: &args.home,
+                                tags: &tags,
+                                http_endpoint: &http_endpoint,
+                                package: &args.package_name,
+                                dangerous_mode: acowork_android::host::dangerous_mode(),
+                            };
+                            handle_control(&pubmsg, &mut ctx).await;
+                            let snap = identity_cell.read().await;
+                            set_status(json!({
+                                "ok": true,
+                                "running": true,
+                                "node_id": snap.node_id,
+                                "node_name": snap.node_name,
+                                "http_endpoint": http_endpoint,
+                                "agent_count": table.running_count(),
+                                "packages": packages.agents.len(),
+                            }));
+                        }
+                        None => break,
+                    }
                 }
             }
         }
-    }
 
-    let _ = stop_all(&mut table, &ports).await;
-    session.goodbye().await;
-    Ok(())
+        let _ = stop_all(&mut table, &ports).await;
+        session.goodbye().await;
+        Ok(())
     }
     .await;
     session.stop();
@@ -549,7 +537,10 @@ fn reap_orphan_engines(home: &Path) {
         let status = std::fs::read_to_string(ent.path().join("status")).unwrap_or_default();
         let ppid = status
             .lines()
-            .find_map(|l| l.strip_prefix("PPid:\t").or_else(|| l.strip_prefix("PPid: ")))
+            .find_map(|l| {
+                l.strip_prefix("PPid:\t")
+                    .or_else(|| l.strip_prefix("PPid: "))
+            })
             .and_then(|s| s.trim().parse::<i32>().ok())
             .unwrap_or(-1);
         if ppid != 1 {

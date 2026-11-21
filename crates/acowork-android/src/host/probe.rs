@@ -203,9 +203,9 @@ impl ProbeCommand {
             // APK-packaged ash). Do NOT nest `/system/bin/sh` — untrusted_app
             // cannot execute shell_exec, so the nested call always failed and
             // collapsed the profile to apk-sandbox.
-            ProbeCommand::SystemShVersion => Cow::Borrowed(
-                "echo \"KSH=$KSH_VERSION\"; echo \"BASH=$BASH_VERSION\"",
-            ),
+            ProbeCommand::SystemShVersion => {
+                Cow::Borrowed("echo \"KSH=$KSH_VERSION\"; echo \"BASH=$BASH_VERSION\"")
+            }
             ProbeCommand::ToyboxList => Cow::Borrowed("toybox"),
             ProbeCommand::BusyboxList => Cow::Borrowed("busybox --list"),
             // Item 6c. One spawn for the whole set, because the cost this probe is designed

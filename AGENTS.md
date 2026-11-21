@@ -19,8 +19,13 @@ Host-side (any OS, no Android toolchain needed):
 cargo build
 cargo test                                        # unit + contract + conformance + ground truth
 cargo clippy --all-targets -- -D warnings         # must be warning-free
-cargo fmt --check
+cargo fmt --check -p acowork-platform-contract -p acowork-android -p acowork-android-cli -p acowork-android-ffi
 ```
+
+Formatting is scoped to the Android-owned crates: `crates/vendor/*` keeps upstream's
+byte-for-byte style (rustfmt's `ignore` option is nightly-only, so plain `cargo fmt`
+WILL reformat all ~200 vendor files under stable — never run it bare; name the four
+packages above or the single file you touched).
 
 The rules layer must also build bare-metal (R12, not optional):
 

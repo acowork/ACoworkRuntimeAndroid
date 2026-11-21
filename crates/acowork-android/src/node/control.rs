@@ -91,8 +91,15 @@ pub async fn handle_control(msg: &IncomingPublish, ctx: &mut ControlCtx<'_>) {
 
     match cmd.command {
         Some(node_control_command::Command::Ping(_)) => {
-            let _ = publish_event(ctx.session, &reply_topic, &node_id, &request_id, "ok", "pong")
-                .await;
+            let _ = publish_event(
+                ctx.session,
+                &reply_topic,
+                &node_id,
+                &request_id,
+                "ok",
+                "pong",
+            )
+            .await;
             let _ = refresh_info(ctx).await;
         }
         Some(node_control_command::Command::Start(start)) => {
@@ -405,13 +412,7 @@ pub async fn refresh_info(ctx: &mut ControlCtx<'_>) -> Result<(), String> {
     ctx.session
         .publish_envelope(
             &node_info_topic(&id.node_id),
-            &info_envelope(
-                &id,
-                ctx.tags.to_vec(),
-                ctx.http_endpoint,
-                agent_count,
-                16,
-            ),
+            &info_envelope(&id, ctx.tags.to_vec(), ctx.http_endpoint, agent_count, 16),
             true,
         )
         .await

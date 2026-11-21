@@ -6,4 +6,6 @@
 
 pub mod package;
 
-pub use package::{LoadedPackage, PackageLoadError, list_prompt_files, list_skill_files, load_package};
+pub use package::{
+    LoadedPackage, PackageLoadError, list_prompt_files, list_skill_files, load_package,
+};

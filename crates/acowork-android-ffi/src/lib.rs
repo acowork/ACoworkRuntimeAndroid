@@ -54,9 +54,7 @@ fn init_log() {
 }
 
 fn jstring(env: &mut JNIEnv<'_>, s: impl AsRef<str>) -> jstring {
-    env.new_string(s.as_ref())
-        .expect("new_string")
-        .into_raw()
+    env.new_string(s.as_ref()).expect("new_string").into_raw()
 }
 
 fn java_string(env: &mut JNIEnv<'_>, value: JString<'_>) -> Result<String, String> {
