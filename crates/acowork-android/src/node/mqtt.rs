@@ -399,6 +399,7 @@ pub fn event_envelope(
     request_id: &str,
     status: &str,
     message: &str,
+    result_json: Option<&str>,
 ) -> DataEnvelope {
     DataEnvelope {
         version: 1,
@@ -407,7 +408,7 @@ pub fn event_envelope(
             request_id: request_id.to_string(),
             status: status.to_string(),
             message: message.to_string(),
-            result_json: None,
+            result_json: result_json.map(str::to_string),
         })),
     }
 }
@@ -503,7 +504,29 @@ pub async fn publish_event(
     session
         .publish_envelope(
             topic,
-            &event_envelope(node_id, request_id, status, message),
+            &event_envelope(node_id, request_id, status, message, None),
+            false,
+        )
+        .await
+}
+
+/// [`publish_event`] carrying a structured `result_json` payload.
+///
+/// Publish prepare/build answer with a JSON result the Gateway forwards to the
+/// Desktop verbatim (upstream `NodeEvent.result_json`).
+pub async fn publish_event_json(
+    session: &MqttSession,
+    topic: &str,
+    node_id: &str,
+    request_id: &str,
+    status: &str,
+    message: &str,
+    result_json: &str,
+) -> Result<(), MqttError> {
+    session
+        .publish_envelope(
+            topic,
+            &event_envelope(node_id, request_id, status, message, Some(result_json)),
             false,
         )
         .await

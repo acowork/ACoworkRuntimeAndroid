@@ -48,6 +48,10 @@ message NodeControlCommand {
     NodeStop      stop      = 5;
     NodeInstall   install   = 6;
     NodeUninstall uninstall = 7;
+    // ADR-055 §6.20 publish: prepare runs the readiness checks (and optional
+    // cleanup), build writes the `.bot` ZIP. Field numbers are upstream's.
+    NodePublishPrepare publish_prepare = 11;
+    NodePublishBuild   publish_build   = 12;
   }
 }
 
@@ -78,6 +82,20 @@ message NodeInstall {
 message NodeUninstall {
   string agent_id = 1;
   string instance_id = 2;
+}
+
+message NodePublishPrepare {
+  string agent_id = 1;
+  bool clean = 2;
+  string instance_id = 3;
+}
+
+message NodePublishBuild {
+  string agent_id = 1;
+  string output_dir = 2;
+  bool sign = 3;
+  string key_dir = 4;
+  string instance_id = 5;
 }
 
 message InstalledAgentInfo {

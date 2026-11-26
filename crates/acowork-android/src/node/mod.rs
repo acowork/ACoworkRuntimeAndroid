@@ -13,6 +13,7 @@ pub mod package;
 pub mod process;
 pub mod proto;
 pub mod proxy;
+pub mod publish;
 pub mod tags;
 pub mod topics;
 

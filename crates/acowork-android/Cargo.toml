@@ -64,6 +64,11 @@ libc = "0.2"
 [dev-dependencies]
 serde_json.workspace = true
 tokio.workspace = true
+# Wire parity: the Gateway speaks upstream `mqtt_payload.proto`, so the control
+# commands this crate implements are tested by encoding them with the *upstream*
+# type and decoding with ours. Dev-only — nothing upstream is linked into the
+# node binary (ADR-AND-003).
+acowork-core.workspace = true
 
 [features]
 # The device harness: an `adb`-backed `SpawnRunner` and `ProbeRunner` that run this crate's

@@ -99,4 +99,5 @@ args   = ["runtime", …协议所需参数…]
 | MQTT enroll | 本地 `proto/node_control.proto` + rumqttc；`DataEnvelope` field 号对齐上游；enroll_result 落 `identity.json` |
 | 反代 | `:19900` `/health`（开放）+ `/fs/browse` + `/agents/{id}/*`（headers+body 转发；`X-ACowork-Node-Token` 门禁） |
 | 包库存 | `install`(local_path) / `uninstall` → `installed.json` + retained `InstalledAgentInfo`；`package_url` 暂 `not_implemented` |
+| 发布 | `publish_prepare`（manifest / prompts / skills 检查，`clean` 走清理）与 `publish_build`（写 `{agent_id}-{version}.bot`）由 `node::publish` 实现；设备无签名密钥，`signed` 恒为 `false`（与上游找不到 key_dir 时的降级一致）。线上形状由「上游 `acowork-core` 类型编码、本仓库类型解码」的对偶测试守住——只做本地自洽的 round-trip 会让 field 号漂移逃过测试，正是 `publish_prepare` 曾落到 `unknown or unsupported control command` 的原因 |
 | MQTT 重连 | soft-restart 清 ready → 新 EventLoop → ConnAck 后 bootstrap 通道触发 re-announce |

@@ -4,12 +4,13 @@
 //! control topic first; reply on agent- or node-scoped events; never invent
 //! a reply topic when parse fails.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use super::engine::{EngineSpec, RuntimeLaunch};
 use super::mqtt::{
     IncomingPublish, MqttSession, SharedIdentity, decode_envelope, info_envelope, publish_event,
+    publish_event_json,
 };
 use super::package::PackageInventory;
 use super::process::{ProcessTable, RuntimeStatus};
@@ -174,6 +175,12 @@ pub async fn handle_control(msg: &IncomingPublish, ctx: &mut ControlCtx<'_>) {
         Some(node_control_command::Command::Uninstall(uninstall)) => {
             handle_uninstall(ctx, &node_id, &request_id, &reply_topic, uninstall).await;
         }
+        Some(node_control_command::Command::PublishPrepare(cmd)) => {
+            handle_publish_prepare(ctx, &node_id, &request_id, &reply_topic, cmd).await;
+        }
+        Some(node_control_command::Command::PublishBuild(cmd)) => {
+            handle_publish_build(ctx, &node_id, &request_id, &reply_topic, cmd).await;
+        }
         None => {
             let _ = publish_event(
                 ctx.session,
@@ -312,6 +319,88 @@ async fn handle_uninstall(
                 request_id,
                 "error",
                 &e.to_string(),
+            )
+            .await;
+        }
+    }
+}
+
+/// Publish prepare (upstream `PublishPrepare`): run the readiness checks and,
+/// when `clean`, the cleanup pass. The structured `PrepareResult` travels in
+/// `NodeEvent.result_json`.
+async fn handle_publish_prepare(
+    ctx: &mut ControlCtx<'_>,
+    node_id: &str,
+    request_id: &str,
+    reply_topic: &str,
+    cmd: super::proto::NodePublishPrepare,
+) {
+    let result = super::publish::prepare_publish(&cmd.instance_id, cmd.clean, ctx.packages);
+    match result {
+        Ok(prepared) => {
+            let json = serde_json::to_string(&prepared)
+                .unwrap_or_else(|e| format!(r#"{{"error":"{}"}}"#, e));
+            let _ = publish_event_json(
+                ctx.session,
+                reply_topic,
+                node_id,
+                request_id,
+                "ok",
+                &format!("publish prepare '{}' complete", cmd.instance_id),
+                &json,
+            )
+            .await;
+        }
+        Err(e) => {
+            let _ = publish_event(ctx.session, reply_topic, node_id, request_id, "error", &e).await;
+        }
+    }
+}
+
+/// Publish build (upstream `PublishBuild`): write `{agent_id}-{version}.bot`.
+/// Always unsigned — a phone has no signing key (upstream degrades the same way
+/// when its key directory is missing). The structured `BuildResult` travels in
+/// `NodeEvent.result_json`.
+async fn handle_publish_build(
+    ctx: &mut ControlCtx<'_>,
+    node_id: &str,
+    request_id: &str,
+    reply_topic: &str,
+    cmd: super::proto::NodePublishBuild,
+) {
+    let output_dir = if cmd.output_dir.is_empty() {
+        super::publish::default_output_dir(ctx.root)
+    } else {
+        PathBuf::from(&cmd.output_dir)
+    };
+    let result =
+        super::publish::build_package(&cmd.instance_id, &cmd.agent_id, &output_dir, ctx.packages);
+    match result {
+        Ok(built) => {
+            let json =
+                serde_json::to_string(&built).unwrap_or_else(|e| format!(r#"{{"error":"{}"}}"#, e));
+            let _ = publish_event_json(
+                ctx.session,
+                reply_topic,
+                node_id,
+                request_id,
+                "ok",
+                &format!(
+                    "built '{}' (unsigned: no signing key on device)",
+                    built.output_path
+                ),
+                &json,
+            )
+            .await;
+        }
+        Err(e) => {
+            let _ = publish_event(
+                ctx.session,
+                reply_topic,
+                node_id,
+                request_id,
+                "error",
+                &format!("publish build '{}' failed: {e}", cmd.instance_id),
             )
             .await;
         }
