@@ -125,6 +125,7 @@ serve options:
   --mqtt-port N         Gateway MQTT port (default: 19875)
   --proxy-port N        Local reverse-proxy port (default: 19900)
   --advertise-host HOST Host embedded in NodeInfo.http_endpoint (default: 127.0.0.1)
+  --no-shell            Do not advertise or serve interactive remote shell (ADR-AND-005)
 
 Examples:
   ACOWORK_ADB=adb ACOWORK_ADB_SERIAL=SERIAL \\
@@ -275,6 +276,7 @@ fn parse_serve(
     let mut mqtt_port = GATEWAY_MQTT_PORT;
     let mut proxy_port = NODE_PROXY_PORT;
     let mut advertise_host = "127.0.0.1".to_string();
+    let mut shell_enabled = true;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--gateway-http" => gateway_http = Some(value(args, "--gateway-http")?),
@@ -295,11 +297,12 @@ fn parse_serve(
                     .map_err(|e| format!("--proxy-port: {e}"))?;
             }
             "--advertise-host" => advertise_host = value(args, "--advertise-host")?,
+            "--no-shell" => shell_enabled = false,
             "--help" | "-h" => {
                 return Err(
                     "usage: acowork-android serve --gateway-http URL [--engine integrated|PATH] \
                      [--agent ID] [--name SLUG] [--enrollment-token T] [--mqtt-port N] \
-                     [--proxy-port N] [--advertise-host HOST] [common options]"
+                     [--proxy-port N] [--advertise-host HOST] [--no-shell] [common options]"
                         .to_string(),
                 );
             }
@@ -318,6 +321,7 @@ fn parse_serve(
         mqtt_port,
         proxy_port,
         advertise_host,
+        shell_enabled,
     })
 }
 
@@ -464,6 +468,17 @@ mod tests {
         assert_eq!(args.gateway_http, "http://127.0.0.1:19876");
         assert_eq!(args.auto_agent.as_deref(), Some("demo"));
         assert!(args.engine.program.is_none());
+        assert!(args.shell_enabled);
+    }
+
+    #[test]
+    fn serve_accepts_no_shell() {
+        let mut it = ["--gateway-http", "http://127.0.0.1:19876", "--no-shell"]
+            .iter()
+            .map(|s| (*s).to_string())
+            .peekable();
+        let args = parse_serve(&mut it).unwrap();
+        assert!(!args.shell_enabled);
     }
 
     #[test]

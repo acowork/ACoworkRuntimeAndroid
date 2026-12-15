@@ -4,18 +4,25 @@
 //! treats them as opaque labels for display and filtering; it does not gate on them.
 
 use crate::host::{Capability, HostProfile, HostProfileName, Privilege, ShellDialect};
+use crate::node::shell::shell_offer;
 
 /// Build the tag set a Node publishes for this device.
 ///
 /// Order is stable. Contents are only profile / privilege / dialect / capability ids — never
 /// serials, paths, or SELinux context strings.
-pub fn capability_tags(profile: &HostProfile) -> Vec<String> {
-    let mut tags = vec![
-        "control_plane".to_string(),
-        "process".to_string(),
-        tag_profile(profile.name),
-        tag_privilege(profile.privilege),
-    ];
+///
+/// `shell_enabled` is the operator switch (`--no-shell` ⇒ false). When the host
+/// profile may offer an interactive PTY (ADR-AND-005), the literal `"shell"`
+/// tag is inserted immediately after `control_plane` so Gateway `shell_access`
+/// matches PC node discovery.
+pub fn capability_tags(profile: &HostProfile, shell_enabled: bool) -> Vec<String> {
+    let mut tags = vec!["control_plane".to_string()];
+    if shell_offer(profile, shell_enabled).advertise {
+        tags.push("shell".to_string());
+    }
+    tags.push("process".to_string());
+    tags.push(tag_profile(profile.name));
+    tags.push(tag_privilege(profile.privilege));
     if let Some(dialect) = profile.shell {
         tags.push(tag_dialect(dialect));
     }
@@ -82,11 +89,21 @@ mod tests {
             },
             "com.acowork.host",
         );
-        let blob = capability_tags(&profile).join(" ");
+        let blob = capability_tags(&profile, true).join(" ");
         assert!(blob.contains("android:host-profile:"));
+        assert!(
+            blob.contains("shell"),
+            "system-shell must advertise shell when enabled"
+        );
         assert!(!blob.contains("/data"));
         assert!(!blob.contains("u:r:"));
         assert!(!blob.contains("serial"));
+        assert!(
+            !capability_tags(&profile, false)
+                .iter()
+                .any(|t| t == "shell"),
+            "--no-shell must suppress the shell tag"
+        );
     }
 
     #[test]

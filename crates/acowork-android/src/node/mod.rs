@@ -14,6 +14,7 @@ pub mod process;
 pub mod proto;
 pub mod proxy;
 pub mod publish;
+pub mod shell;
 pub mod tags;
 pub mod topics;
 
@@ -36,6 +37,7 @@ pub use proxy::{
     PortTable, ProxyError, ProxyHandle, ProxyState, shared_identity, start as proxy_start,
     sync_ports,
 };
+pub use shell::{ShellOffer, ShellRuntime, runtime_for as shell_runtime_for, shell_offer};
 pub use tags::{capability_tags, tag_cap, tag_dialect, tag_privilege, tag_profile};
 pub use topics::{
     GATEWAY_MQTT_PORT, NODE_HTTP_PORT_BASE, NODE_PROTOCOL_VERSION, NODE_PROXY_PORT,

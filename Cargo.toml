@@ -77,6 +77,10 @@ futures-core = "0.3"
 tokio-stream = { version = "0.1", features = ["io-util"] }
 tokio-util = { version = "0.7", default-features = false, features = ["io", "compat"] }
 tokio-tungstenite = "0.29"
+# Interactive remote shell PTY (ADR-AND-005 / upstream ADR-130). Referenced only
+# from `acowork-android::node::shell::pty` so a security advisory can strip the
+# feature by deleting that module + this line.
+portable-pty = "0.9"
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "logging"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 rustls-pemfile = "2"

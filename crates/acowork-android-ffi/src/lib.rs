@@ -95,7 +95,7 @@ pub extern "system" fn Java_com_acowork_androidhost_Native_probeSummary(
         let host = LocalHost::new().map_err(|e| e.to_string())?;
         let probe = rt().block_on(run_probe(&host, &ProbeCommand::read_only_set(), &package));
         let profile = HostProfile::assemble(&probe, &package);
-        let tags = capability_tags(&profile);
+        let tags = capability_tags(&profile, true);
         Ok(serde_json::json!({
             "ok": true,
             "profile": profile.name.as_str(),
@@ -310,7 +310,7 @@ fn request_root_json() -> String {
             out
         });
         let profile = HostProfile::assemble(&probe, "com.acowork.androidhost");
-        let tags = capability_tags(&profile);
+        let tags = capability_tags(&profile, true);
         Ok(serde_json::json!({
             "ok": true,
             "profile": profile.name.as_str(),

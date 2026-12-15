@@ -122,6 +122,12 @@ Note that root alone is not the interesting constraint on Android — **the SELi
 process is still confined by policy, `/system` is still verity-protected and read-only on user builds,
 and `/system/bin/sh` is mksh, not bash. The probe measures all of this rather than assuming it.
 
+**Interactive remote shell (human TTY, not the agent `ShellTool`):** when the host profile is
+`termux` or `system-shell` (and never `apk-sandbox` in the first cut), the Node advertises the
+literal `"shell"` capability and serves ADR-130 `/shell` WebSocket on `:19900` — same Desktop tab
+as a PC node. Disable with `acowork-android serve --no-shell`. See
+[ADR-AND-005](docs/adr/zh/ADR-AND-005-android-node-remote-shell.md).
+
 Design rationale: [ADR-AND-001](docs/adr/zh/ADR-AND-001-android-host-profiles-and-execution-backend.md) ·
 Probe specification: [android-host-probe.md](docs/design/zh/android-host-probe.md) ·
 Settings surface: [android-runtime-settings.md](docs/design/zh/android-runtime-settings.md)

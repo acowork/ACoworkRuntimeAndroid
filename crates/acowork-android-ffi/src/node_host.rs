@@ -22,7 +22,7 @@ use acowork_android::node::{
     NODE_PROXY_PORT, NodeIdentity, PackageInventory, PortTable, ProcessTable, ProxyState,
     SharedIdentity, announce, announce_with_enroll, capability_tags, check_gateway_http,
     decode_enroll_result, handle_control, mqtt_connect, proxy_start, set_node_home,
-    shared_identity, sync_ports,
+    shared_identity, shell_runtime_for, sync_ports,
 };
 
 #[derive(Clone)]
@@ -232,13 +232,18 @@ async fn run_loop(args: StartArgs, mut stop_rx: watch::Receiver<bool>) -> Result
     let probe = run_probe(&host, &ProbeCommand::read_only_set(), &args.package_name).await;
     let profile = HostProfile::assemble(&probe, &args.package_name);
     let _ = HostConfig::load(&args.home).map_err(|e| e.to_string())?;
-    let tags = capability_tags(&profile);
+    // APK host defaults shell_enabled=true; apk-sandbox still does not advertise
+    // (ADR-AND-005 §3.2). Termux-like sideload builds can pick it up later.
+    let shell_enabled = true;
+    let tags = capability_tags(&profile, shell_enabled);
+    let shell = shell_runtime_for(&profile, shell_enabled, args.home.clone());
     if let Ok(mut g) = state().profile.lock() {
         *g = json!({
             "profile": profile.name.as_str(),
             "su_granted": profile.su.got_root(),
             "su_denied": profile.su.prompt_denied,
             "su_path": profile.paths.su.as_ref().map(|p| p.display().to_string()),
+            "shell": shell.advertise(),
         })
         .to_string();
     }
@@ -273,6 +278,7 @@ async fn run_loop(args: StartArgs, mut stop_rx: watch::Receiver<bool>) -> Result
             ports: Arc::clone(&ports),
             home: args.home.clone(),
             republish: Arc::clone(&republish),
+            shell: Arc::clone(&shell),
         },
     )
     .await

@@ -1,10 +1,12 @@
-//! Node reverse proxy + `/fs/browse` + `/health` (ADR-055 §6.4 / L7-1).
+//! Node reverse proxy + `/fs/browse` + `/health` + `/shell*` (ADR-055 / ADR-AND-005).
 //!
 //! Bound on `0.0.0.0:{proxy_port}` (default 19900). Fail-closed on the
 //! `X-ACowork-Node-Token` header once a node_token exists. Routes:
 //! - `GET /health`
 //! - `GET /fs/browse?path=&show_hidden=`
 //! - `PATCH /node/name` — rename this node (ADR-075 D4)
+//! - `GET /shell` (WebSocket) — interactive PTY (ADR-AND-005)
+//! - `GET /shell/sessions` / `DELETE /shell/sessions/{sid}`
 //! - `ANY /agents/{instance_id}/{*rest}` → `http://127.0.0.1:{http_port}/{rest}`
 
 use std::collections::HashMap;
@@ -16,9 +18,16 @@ use serde::Serialize;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Mutex, Notify, RwLock};
+use tokio_tungstenite::WebSocketStream;
+use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
+use tokio_tungstenite::tungstenite::protocol::Role;
 
 use super::identity::{IdentityError, NodeIdentity};
 use super::mqtt::SharedIdentity;
+use super::shell::{
+    SessionRequest, ShellMeta, ShellRuntime, kill_session_json, list_sessions_json,
+    parse_cwd_query, parse_size_query, run_session,
+};
 
 /// Live map of instance_id → loopback HTTP port.
 pub type PortTable = Arc<Mutex<HashMap<String, u16>>>;
@@ -35,6 +44,9 @@ pub struct ProxyState {
     /// `info` snapshot; without it the Gateway keeps serving the old name
     /// until the next heartbeat.
     pub republish: Arc<Notify>,
+    /// Interactive shell runtime (ADR-AND-005). Disabled registry when the
+    /// host does not advertise `"shell"`.
+    pub shell: Arc<ShellRuntime>,
 }
 
 /// Handle for the background proxy listener.
@@ -122,6 +134,31 @@ async fn handle_connection(mut stream: TcpStream, state: &ProxyState) -> Result<
     }
 
     if let Some(resp) = authorize(state, &headers).await {
+        stream
+            .write_all(resp.as_bytes())
+            .await
+            .map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+
+    // ── Interactive shell (ADR-AND-005 / ADR-130) ─────────────────────
+    if method == "GET" && path == "/shell" {
+        return handle_shell_upgrade(stream, state, &headers, &path_q).await;
+    }
+    if method == "GET" && path == "/shell/sessions" {
+        let (status, body) = list_sessions_json(&state.shell);
+        let resp = http_response(status, "application/json", &body);
+        stream
+            .write_all(resp.as_bytes())
+            .await
+            .map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+    if method == "DELETE"
+        && let Some(sid) = path.strip_prefix("/shell/sessions/")
+    {
+        let (status, body) = kill_session_json(&state.shell, sid);
+        let resp = http_response(status, "application/json", &body);
         stream
             .write_all(resp.as_bytes())
             .await
@@ -262,6 +299,123 @@ fn parse_http_request(raw: &[u8]) -> Result<(String, String, RequestHeaders, Vec
     let (method, path, headers) = parse_request_line(header_text)?;
     let body = raw[header_end..].to_vec();
     Ok((method, path, headers, body))
+}
+
+/// `GET /shell` — WebSocket upgrade to one PTY session.
+async fn handle_shell_upgrade(
+    mut stream: TcpStream,
+    state: &ProxyState,
+    headers: &[(String, String)],
+    path_q: &str,
+) -> Result<(), String> {
+    if !state.shell.advertise() {
+        let resp = http_response(
+            409,
+            "application/json",
+            r#"{"error":"this node does not offer a shell","code":"shell_not_supported"}"#,
+        );
+        stream
+            .write_all(resp.as_bytes())
+            .await
+            .map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+    if !is_websocket_upgrade(headers) {
+        let resp = http_response(404, "text/plain", "not found");
+        stream
+            .write_all(resp.as_bytes())
+            .await
+            .map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+
+    let query = path_q.split_once('?').map(|(_, q)| q);
+    let (cols, rows) = parse_size_query(query);
+    let cwd = parse_cwd_query(query);
+    let subject = headers
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("x-acowork-subject"))
+        .map(|(_, v)| v.clone());
+
+    let Some(program) = state.shell.program.clone() else {
+        let resp = http_response(
+            409,
+            "application/json",
+            r#"{"error":"this node does not offer a shell","code":"shell_not_supported"}"#,
+        );
+        stream
+            .write_all(resp.as_bytes())
+            .await
+            .map_err(|e| e.to_string())?;
+        return Ok(());
+    };
+
+    let Some(guard) = state.shell.registry.try_acquire(ShellMeta {
+        subject,
+        cols,
+        rows,
+    }) else {
+        let resp = http_response_extra(
+            429,
+            "application/json",
+            r#"{"error":"too many shell sessions on this node","code":"shell_session_limit"}"#,
+            &[("retry-after", "5")],
+        );
+        stream
+            .write_all(resp.as_bytes())
+            .await
+            .map_err(|e| e.to_string())?;
+        return Ok(());
+    };
+
+    let ws = match complete_websocket_handshake(stream, headers).await {
+        Ok(ws) => ws,
+        Err(e) => {
+            // Slot freed when guard drops.
+            return Err(e);
+        }
+    };
+
+    let req = SessionRequest {
+        cols,
+        rows,
+        cwd,
+        program,
+        home: state.shell.home.clone(),
+    };
+    run_session(ws, guard, req).await;
+    Ok(())
+}
+
+fn is_websocket_upgrade(headers: &[(String, String)]) -> bool {
+    let upgrade = headers
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("upgrade"))
+        .map(|(_, v)| v.as_str());
+    upgrade.is_some_and(|v| v.eq_ignore_ascii_case("websocket"))
+}
+
+async fn complete_websocket_handshake(
+    mut stream: TcpStream,
+    headers: &[(String, String)],
+) -> Result<WebSocketStream<TcpStream>, String> {
+    let key = headers
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("sec-websocket-key"))
+        .map(|(_, v)| v.as_str())
+        .ok_or_else(|| "missing Sec-WebSocket-Key".to_string())?;
+    let accept = derive_accept_key(key.as_bytes());
+    let resp = format!(
+        "HTTP/1.1 101 Switching Protocols\r\n\
+         Upgrade: websocket\r\n\
+         Connection: Upgrade\r\n\
+         Sec-WebSocket-Accept: {accept}\r\n\r\n"
+    );
+    stream
+        .write_all(resp.as_bytes())
+        .await
+        .map_err(|e| format!("ws handshake write: {e}"))?;
+    Ok(WebSocketStream::from_raw_socket(stream, Role::Server, None).await)
 }
 
 /// `PATCH /node/name` — `{ "nodeName": "gpu-2" }` (ADR-075 D4).
@@ -704,6 +858,14 @@ mod tests {
             ports: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
             home: home.clone(),
             republish: Arc::clone(&republish),
+            // Browse/rename tests never open a shell.
+            shell: Arc::new(crate::node::shell::ShellRuntime::from_offer(
+                crate::node::shell::ShellOffer {
+                    advertise: false,
+                    program: None,
+                },
+                home.clone(),
+            )),
         };
         (state, republish, home)
     }

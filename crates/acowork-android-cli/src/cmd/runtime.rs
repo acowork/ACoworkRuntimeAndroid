@@ -73,7 +73,8 @@ pub fn run(args: RuntimeArgs) -> Result<(), String> {
             let inner = transport
                 .inner_backend(profile.clone(), prepared.default_budget)
                 .map_err(|e| e.to_string())?;
-            let tags = capability_tags(&profile);
+            // Runtime role does not serve /shell; never claim the interactive capability.
+            let tags = capability_tags(&profile, false);
             eprintln!(
                 "acowork-android runtime: agent={} instance={} http=127.0.0.1:{} node={} gateway={} profile={} backend={}",
                 args.agent_id,

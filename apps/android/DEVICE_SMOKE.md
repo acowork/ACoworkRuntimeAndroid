@@ -46,6 +46,20 @@ adb logcat -d | findstr ACoworkHost
 
 Gateway HTTP `/api/nodes` needs auth; enroll proof is the APK status JSON `enrolled=true`.
 
+## Interactive remote shell (ADR-AND-005)
+
+Human TTY via Desktop → Gateway → Node `/shell` — **not** the agent `ShellTool`. Needs a
+host profile that offers a login shell (`system-shell` / `termux`); `apk-sandbox` never
+advertises `"shell"`.
+
+Verified 2026-12-15 on BLA-AL00 (APK Node `system-shell`, non-root, LAN Gateway): Desktop
+opened a shell session; prompt worked. Do **not** `adb forward tcp:19900` (conflicts with
+a desktop Node). Prefer phone → PC Gateway over LAN / `adb reverse` for MQTT+HTTP only.
+
+Optional Desktop checks after enroll: resize, `exit` real code, disconnect frees a slot
+(ceiling 4). Operator kill-switch: rebuild/serve with `--no-shell` → no `"shell"` tag and
+`/shell` → 409.
+
 ## Device tools
 
 The host process listens on `{filesDir}/acowork/device-bridge.sock` while the foreground service is up. The engine registers the `android_*` tools in the phone runtime (including `android_use`).

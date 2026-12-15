@@ -29,6 +29,10 @@ base64 = "0.22"
 # list is the minimum for that one type. A port that supplies its own `SpawnRunner` (over
 # adb, or a blocking thread) does not need this dependency at all.
 tokio.workspace = true
+# Node remote shell (ADR-AND-005): WS upgrade on the hand-rolled proxy + PTY.
+tokio-tungstenite.workspace = true
+futures-util.workspace = true
+portable-pty.workspace = true
 # `node::mqtt` reports broker rejections through `tracing`, because on Android
 # that is the only channel that survives (stderr is /dev/null and the app has
 # no HOME for the file fallback) — see `log_mqtt_error`.
@@ -64,6 +68,8 @@ libc = "0.2"
 [dev-dependencies]
 serde_json.workspace = true
 tokio.workspace = true
+# On-device PTY smoke (`examples/shell_pty_smoke.rs`) — same crate as production.
+portable-pty.workspace = true
 # Wire parity: the Gateway speaks upstream `mqtt_payload.proto`, so the control
 # commands this crate implements are tested by encoding them with the *upstream*
 # type and decoding with ours. Dev-only — nothing upstream is linked into the

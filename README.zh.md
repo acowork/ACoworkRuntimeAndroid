@@ -107,6 +107,12 @@ acowork-android serve --gateway-http http://<gateway-host>:19876 --agent demo
 user 版上 `/system` 依然有 verity 保护且只读；`/system/bin/sh` 是 mksh 而不是 bash。探测机制测量的正是
 这些事实，而不是假设它们。
 
+**交互式远程 shell（人用 TTY，不是 Agent 的 `ShellTool`）：** 主机档位为 `termux` 或
+`system-shell` 时（首期不含 `apk-sandbox`），Node 广播字面量 `"shell"` 能力，并在 `:19900`
+提供 ADR-130 `/shell` WebSocket —— 与 PC 节点同一 Desktop 页。可用
+`acowork-android serve --no-shell` 关闭。见
+[ADR-AND-005](docs/adr/zh/ADR-AND-005-android-node-remote-shell.md)。
+
 设计取舍：[ADR-AND-001](docs/adr/zh/ADR-AND-001-android-host-profiles-and-execution-backend.md) ·
 探测规格：[android-host-probe.md](docs/design/zh/android-host-probe.md) ·
 设置面盘点：[android-runtime-settings.md](docs/design/zh/android-runtime-settings.md) ·

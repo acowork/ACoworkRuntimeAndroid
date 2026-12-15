@@ -16,7 +16,7 @@ use acowork_android::node::{
     PackageInventory, PortTable, ProcessTable, ProxyState, SharedIdentity, announce,
     announce_with_enroll, capability_tags, check_gateway_http, decode_enroll_result,
     handle_control, mqtt_connect, proxy_start, refresh_info, set_node_home, shared_identity,
-    start_agent, sync_ports, sync_ports_from_table,
+    shell_runtime_for, start_agent, sync_ports, sync_ports_from_table,
 };
 use tokio::sync::{Mutex, Notify, mpsc};
 
@@ -33,6 +33,8 @@ pub struct ServeArgs {
     pub mqtt_port: u16,
     pub proxy_port: u16,
     pub advertise_host: String,
+    /// ADR-AND-005: when false (`--no-shell`), never broadcast `"shell"` / serve `/shell`.
+    pub shell_enabled: bool,
 }
 
 pub async fn run(args: ServeArgs) -> Result<(), String> {
@@ -68,13 +70,24 @@ pub async fn run(args: ServeArgs) -> Result<(), String> {
         .prepare(&args.common.root)
         .map_err(|e| e.to_string())?;
 
-    let tags = capability_tags(&profile);
+    let tags = capability_tags(&profile, args.shell_enabled);
+    let shell = shell_runtime_for(&profile, args.shell_enabled, home.clone());
     println!(
         "profile    {} · privilege {:?}",
         profile.name.as_str(),
         profile.privilege
     );
     println!("caps       {}", tags.join(", "));
+    println!(
+        "shell      {}",
+        if shell.advertise() {
+            "enabled"
+        } else if args.shell_enabled {
+            "unsupported on this host profile"
+        } else {
+            "disabled (--no-shell)"
+        }
+    );
 
     match check_gateway_http(&args.gateway_http).map_err(|e| e.to_string())? {
         GatewayReachability::Reachable { addr } => {
@@ -99,6 +112,7 @@ pub async fn run(args: ServeArgs) -> Result<(), String> {
             ports: Arc::clone(&ports),
             home: home.clone(),
             republish: Arc::clone(&republish),
+            shell: Arc::clone(&shell),
         },
     )
     .await
