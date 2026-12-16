@@ -13,6 +13,7 @@ use rumqttc::{AsyncClient, Event, Incoming, LastWill, MqttOptions, QoS, Transpor
 use tokio::sync::{Mutex, Notify, RwLock, mpsc, watch};
 
 use super::identity::NodeIdentity;
+use super::platform;
 use super::proto::{
     DataEnvelope, NodeEnroll, NodeEnrollResult, NodeEvent, NodeInfo, NodeReady, data_envelope,
 };
@@ -375,6 +376,8 @@ pub fn info_envelope(
         agent_count,
         http_endpoint: http_endpoint.to_string(),
         node_name: identity.node_name.clone(),
+        os_version: platform::os_version(),
+        device_model: platform::device_model(),
     };
     DataEnvelope {
         version: 1,
@@ -625,6 +628,39 @@ mod tests {
                 assert_eq!(e.node_id, id.node_id);
                 assert_eq!(e.enrollment_token, "tok");
                 assert_eq!(e.protocol_version, NODE_PROTOCOL_VERSION);
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    /// The Gateway's node setup dialog shows what the node runs on, so the
+    /// retained info envelope has to carry the two display-only platform
+    /// fields (proto 13/14). A host build reports neither — the documented
+    /// "not reported" state, which the Gateway then omits from the wire.
+    #[test]
+    fn info_envelope_carries_platform_detail() {
+        let id = NodeIdentity {
+            node_id: "00000000-0000-4000-8000-000000000001".into(),
+            node_name: "phone-1".into(),
+            node_token: None,
+            gateway_addr: None,
+            enrollment: EnrollmentState::Created,
+            created_at: 0,
+            enrolled_at: None,
+            enrolled_with: None,
+        };
+        let env = info_envelope(
+            &id,
+            vec!["control_plane".into()],
+            "http://1.2.3.4:19900",
+            0,
+            16,
+        );
+        let decoded = DataEnvelope::decode(env.encode_to_vec().as_slice()).unwrap();
+        match decoded.payload.unwrap() {
+            data_envelope::Payload::NodeInfo(i) => {
+                assert_eq!(i.os_version, platform::os_version());
+                assert_eq!(i.device_model, platform::device_model());
             }
             other => panic!("unexpected {other:?}"),
         }

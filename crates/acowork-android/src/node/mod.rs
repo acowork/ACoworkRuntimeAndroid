@@ -10,6 +10,7 @@ pub mod enroll;
 pub mod identity;
 pub mod mqtt;
 pub mod package;
+pub mod platform;
 pub mod process;
 pub mod proto;
 pub mod proxy;

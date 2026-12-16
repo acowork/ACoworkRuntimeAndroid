@@ -37,6 +37,10 @@ message NodeInfo {
   string node_name = 11;
   reserved 12;
   reserved "gateway_managed";
+  // Display-only platform detail (upstream mqtt_payload.proto fields 13/14):
+  // the Gateway's node setup dialog and sidebar glyph read them.
+  string os_version = 13;    // ro.build.version.release, e.g. "9"
+  string device_model = 14;  // ro.product.brand + ro.product.model
 }
 
 message NodeControlCommand {

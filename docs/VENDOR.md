@@ -35,6 +35,18 @@ Re-copy with a fresh tree sync from `ACowork/core/<crate>` into `crates/vendor/<
 - `tools/builtin/shell.rs` + `android_exec.rs` (`android-host`): shell → `acowork_android::host::ExecutionBackend`
 - Dev/integration tests that need Gateway/eval removed or gated (`upstream-gateway-tests`)
 
+## Local patch carried ahead of the upstream commit
+
+- `crates/vendor/acowork-core/proto/mqtt_payload.proto` and
+  `crates/acowork-android/proto/node_control.proto` — `NodeInfo` gains
+  `os_version = 13` and `device_model = 14` (display-only platform detail; the
+  Gateway's node setup dialog and sidebar glyph read it). Upstream has the same
+  two fields on `core/acowork-core`; the Android node fills them from
+  `ro.build.version.release` / `ro.product.brand` + `ro.product.model`
+  (`crates/acowork-android/src/node/mqtt.rs`). Absent from the snapshot commit
+  above until the next sync — a re-sync that lands before upstream keeps them
+  must re-apply this.
+
 ## Explicitly unsupported / feature-off
 
 | Item | Reason |

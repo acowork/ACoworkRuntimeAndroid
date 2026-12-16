@@ -123,6 +123,15 @@ impl NodeIdentity {
             if let Some(addr) = gateway_addr {
                 existing.gateway_addr = Some(addr.to_string());
             }
+            // A device that enrolled under the old placeholder name adopts its
+            // device name once. A name the user chose (via the host UI or the
+            // Gateway) never matches the placeholder, so it is never touched.
+            if let Some(name) =
+                adopt_device_name(&existing.node_name, &super::platform::device_model())
+            {
+                tracing::info!(from = %existing.node_name, to = %name, "node name now defaults to the device name");
+                existing.node_name = name;
+            }
             existing.save(home)?;
             return Ok(existing);
         }
@@ -137,8 +146,17 @@ impl NodeIdentity {
                 name.to_string()
             }
             None => {
-                let host = hostname();
-                node_name_from_hostname(&host)
+                // The phone has a name; `HOSTNAME` in the app process is
+                // usually unset and the old fallback minted every device as
+                // "android". Slug the device model instead ("HUAWEI BLA-AL00"
+                // → "huawei-bla-al00"), falling back to the hostname when the
+                // properties are unreadable.
+                let device = super::platform::device_model();
+                if device.is_empty() {
+                    node_name_from_hostname(&hostname())
+                } else {
+                    device_slug(&device)
+                }
             }
         };
 
@@ -315,6 +333,27 @@ impl NodeIdentity {
     }
 }
 
+/// The device name to migrate a legacy placeholder name to, or `None`.
+///
+/// Every phone that enrolled before the device-model default carries
+/// "android" (the app process has no `HOSTNAME`, so `hostname()` fell back to
+/// a literal) or "android-node" (the slugger's own fallback). Both are
+/// placeholders, never a choice — a name the user picked is left alone.
+fn adopt_device_name(current: &str, device_model: &str) -> Option<String> {
+    if !matches!(current, "android" | "android-node") || device_model.trim().is_empty() {
+        return None;
+    }
+    let name = device_slug(device_model);
+    (name != current).then_some(name)
+}
+
+/// Slug of a device model ("HUAWEI BLA-AL00" → "huawei-bla-al00"). Spaces
+/// become separators first: the shared slugger drops them, which would fuse
+/// the brand into the model ("huaweibla-al00").
+fn device_slug(device_model: &str) -> String {
+    node_name_from_hostname(&device_model.replace(' ', "-"))
+}
+
 fn hostname() -> String {
     std::env::var("COMPUTERNAME")
         .or_else(|_| std::env::var("HOSTNAME"))
@@ -324,6 +363,23 @@ fn hostname() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_placeholder_name_adopts_the_device_name_and_a_chosen_one_is_left_alone() {
+        assert_eq!(
+            adopt_device_name("android", "HUAWEI BLA-AL00").as_deref(),
+            Some("huawei-bla-al00")
+        );
+        assert_eq!(
+            adopt_device_name("android-node", "HUAWEI BLA-AL00").as_deref(),
+            Some("huawei-bla-al00")
+        );
+        // Renamed on the phone, or by the user in the Gateway: not ours to
+        // touch.
+        assert_eq!(adopt_device_name("mate10pro", "HUAWEI BLA-AL00"), None);
+        // Host build / unreadable properties: nothing to adopt.
+        assert_eq!(adopt_device_name("android", ""), None);
+    }
 
     #[test]
     fn normalize_name_maps_what_a_human_typed_onto_the_slug_rules() {
