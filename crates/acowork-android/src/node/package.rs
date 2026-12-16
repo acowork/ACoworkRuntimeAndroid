@@ -374,6 +374,57 @@ impl PackageInventory {
     }
 }
 
+/// Read one image out of an installed package — what
+/// `GET /api/agents/{id}/avatar-file?path=` serves.
+///
+/// The Gateway proxies that read to the *Node* (ADR-009 §5) because the Node
+/// owns the install tree and is up whether or not the Runtime is. The Android
+/// Node has no Runtime route to hand it to: the engine only mounts
+/// `/agents/{id}/avatar-config`, so forwarding answered 404 and the Desktop
+/// fell back to a builtin icon (a grey disc once the agent stopped).
+///
+/// Extension allow-list + canonical-prefix guard mirror upstream
+/// `acowork-node::package_content` and `AgentRow.kt`'s `safeChild`.
+pub fn read_package_image(
+    home: &Path,
+    instance_id: &str,
+    relative: &str,
+) -> Result<(Vec<u8>, &'static str), PackageError> {
+    const EXTENSIONS: [&str; 6] = ["png", "jpg", "jpeg", "gif", "webp", "svg"];
+    let not_found = || PackageError::Invalid(format!("no such package image: {relative}"));
+    if relative.trim().is_empty() || relative.contains("..") {
+        return Err(not_found());
+    }
+    let ext = Path::new(relative)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .filter(|ext| EXTENSIONS.contains(&ext.as_str()))
+        .ok_or_else(not_found)?;
+    let content_type = match ext.as_str() {
+        "png" => "image/png",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "svg" => "image/svg+xml",
+        _ => "image/jpeg",
+    };
+
+    let inventory = PackageInventory::load(home)?;
+    let install_path = inventory
+        .agents
+        .get(instance_id)
+        .map(|pkg| pkg.install_path.clone())
+        .ok_or_else(not_found)?;
+    let root = std::fs::canonicalize(&install_path)
+        .map_err(|e| PackageError::Io(format!("install dir unavailable {}: {e}", install_path)))?;
+    let file = std::fs::canonicalize(root.join(relative)).map_err(|_| not_found())?;
+    if !file.starts_with(&root) {
+        return Err(not_found());
+    }
+    let bytes = std::fs::read(&file).map_err(|e| PackageError::Io(format!("{relative}: {e}")))?;
+    Ok((bytes, content_type))
+}
+
 /// HTTP GET a `.agent` package to `dest` (upstream `download_package`).
 ///
 /// Blocking. On the async Node path, wrap with `tokio::task::spawn_blocking`.
@@ -679,6 +730,35 @@ description = "demo"
             .install_local(&home, "com.wrong.pkg", "i1", zip.to_str().unwrap(), false)
             .unwrap_err();
         assert!(err.to_string().contains("mismatch"), "{err}");
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn package_image_reads_the_packaged_avatar_and_nothing_else() {
+        let home = temp_home("avatar");
+        let src = home.join("src");
+        std::fs::create_dir_all(src.join("assets")).unwrap();
+        std::fs::write(
+            src.join("manifest.toml"),
+            "agent_id = \"com.x.demo\"\nname = \"x\"\nversion = \"1\"\navatar = \"assets/avatar.jpg\"\n",
+        )
+        .unwrap();
+        std::fs::write(src.join("assets").join("avatar.jpg"), b"jpeg-bytes").unwrap();
+        std::fs::write(src.join("assets").join("notes.txt"), b"no").unwrap();
+
+        let mut inv = PackageInventory::default();
+        inv.install_local(&home, "com.x.demo", "i1", src.to_str().unwrap(), false)
+            .unwrap();
+
+        let (bytes, content_type) = read_package_image(&home, "i1", "assets/avatar.jpg").unwrap();
+        assert_eq!(bytes, b"jpeg-bytes");
+        assert_eq!(content_type, "image/jpeg");
+
+        // The three ways a read must not succeed: unknown instance, a
+        // non-image extension, a path that climbs out of the install dir.
+        assert!(read_package_image(&home, "nope", "assets/avatar.jpg").is_err());
+        assert!(read_package_image(&home, "i1", "assets/notes.txt").is_err());
+        assert!(read_package_image(&home, "i1", "../src/manifest.toml").is_err());
         let _ = std::fs::remove_dir_all(&home);
     }
 }

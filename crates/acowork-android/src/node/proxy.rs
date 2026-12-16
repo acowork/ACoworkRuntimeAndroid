@@ -195,6 +195,19 @@ async fn handle_connection(mut stream: TcpStream, state: &ProxyState) -> Result<
         return Ok(());
     }
 
+    // Package images (`GET /agents/{id}/avatar-file?path=`) answer here, not
+    // in the Runtime: the Node owns the install tree and must serve them while
+    // the agent is stopped. The forward below hands them to an engine that has
+    // no such route, which 404'd every phone-hosted agent's avatar.
+    if method == "GET"
+        && let Some(rest) = path.strip_prefix("/agents/")
+        && let Some((instance_id, "avatar-file")) = rest.split_once('/')
+    {
+        let resp = avatar_file_response(state, instance_id, &query);
+        stream.write_all(&resp).await.map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+
     if let Some(rest) = path.strip_prefix("/agents/") {
         let (instance_id, suffix) = match rest.split_once('/') {
             Some((id, rest)) => (id, rest),
@@ -596,6 +609,38 @@ fn urlencoding_decode(s: &str) -> String {
 
 fn http_response(status: u16, content_type: &str, body: &str) -> String {
     http_response_extra(status, content_type, body, &[])
+}
+
+/// Fill `GET /agents/{id}/avatar-file?path=` from the package tree. A miss is
+/// a 404 the Desktop already knows how to degrade (builtin icon).
+fn avatar_file_response(
+    state: &ProxyState,
+    instance_id: &str,
+    query: &[(String, String)],
+) -> Vec<u8> {
+    let relative = query
+        .iter()
+        .find(|(k, _)| k == "path")
+        .map(|(_, v)| v.as_str())
+        .unwrap_or("");
+    match super::package::read_package_image(&state.home, instance_id, relative) {
+        Ok((bytes, content_type)) => image_response(content_type, &bytes),
+        Err(e) => {
+            http_response(404, "application/json", &format!(r#"{{"error":"{e}"}}"#)).into_bytes()
+        }
+    }
+}
+
+/// A 200 carrying raw bytes (`http_response` is `&str`-only and would mangle an
+/// image). Cached briefly: the Gateway already busts the URL with `?v=`.
+fn image_response(content_type: &str, bytes: &[u8]) -> Vec<u8> {
+    let mut out = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: public, max-age=300\r\nConnection: close\r\n\r\n",
+        bytes.len()
+    )
+    .into_bytes();
+    out.extend_from_slice(bytes);
+    out
 }
 
 fn http_response_extra(
@@ -1014,5 +1059,43 @@ mod tests {
         for e in &entries {
             assert!(seen.insert(e.path.clone()), "duplicate path {}", e.path);
         }
+    }
+
+    #[test]
+    fn avatar_file_is_answered_from_the_package_tree() {
+        // The Gateway proxies `/api/agents/{id}/avatar-file` here. It used to
+        // fall through to the Runtime forward (no such route → 404), which is
+        // why a phone-hosted bot showed a builtin icon and a grey disc while
+        // stopped.
+        let (state, _republish, home) = rename_state("avatar", "phone-1");
+        let src = home.join("src");
+        fs::create_dir_all(src.join("assets")).unwrap();
+        fs::write(
+            src.join("manifest.toml"),
+            "agent_id = \"com.x.demo\"\nname = \"x\"\nversion = \"1\"\navatar = \"assets/avatar.jpg\"\n",
+        )
+        .unwrap();
+        fs::write(src.join("assets").join("avatar.jpg"), b"jpeg-bytes").unwrap();
+        let mut inv = crate::node::package::PackageInventory::default();
+        inv.install_local(&home, "com.x.demo", "i1", src.to_str().unwrap(), false)
+            .unwrap();
+
+        let query = vec![
+            ("path".to_string(), "assets/avatar.jpg".to_string()),
+            ("v".to_string(), "0.1.12".to_string()),
+        ];
+        let ok = avatar_file_response(&state, "i1", &query);
+        let head = String::from_utf8_lossy(&ok[..ok.len() - 10]);
+        assert!(head.starts_with("HTTP/1.1 200 OK"), "{head}");
+        assert!(head.contains("image/jpeg"), "{head}");
+        assert!(ok.ends_with(b"jpeg-bytes"));
+
+        let miss = avatar_file_response(&state, "unknown-instance", &query);
+        assert!(
+            String::from_utf8_lossy(&miss).starts_with("HTTP/1.1 404"),
+            "{}",
+            String::from_utf8_lossy(&miss)
+        );
+        let _ = fs::remove_dir_all(&home);
     }
 }
